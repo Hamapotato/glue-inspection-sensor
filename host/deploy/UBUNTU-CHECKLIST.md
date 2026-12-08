@@ -133,5 +133,6 @@ GLUE_DB=/opt/glue/logs/host.db \
 ## 9. 边界说明
 
 - 包内是**合成样例**，只证明"软件链路可跑、判定逻辑正确"，不代表真实产线精度；
-- 当前未接相机、未接 NPU 推理（`glue-infer` 已有原始推理但与 pipeline 未集成）；明天上板不涉及这两项；
+- 相机已接入（MVS，见 [CAMERA-MVS.md](CAMERA-MVS.md)）；推理已接入 pipeline（CPU ONNX，需板端原生构建 `--features infer`）；
+- NPU：QCS8550 已验证官方模型（AidLite/QNN），我们的 RPN 待 `.ctx.bin` 转换，见 [NPU-QCS8550.md](NPU-QCS8550.md)；RK3588 用 RKNN，见 [RKNN-CHECKLIST.md](RKNN-CHECKLIST.md)；
 - 包内二进制对应提交：`feat/host-app`（含质量门控 `NO_QUALITY`）；若后续代码更新，重新执行第 0 步打包。
