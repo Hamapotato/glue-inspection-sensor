@@ -14,6 +14,11 @@
 | [接口契约](algo/interfaces.md) | 算法接口、配置键、输出结构和降级策略 |
 | [任务清单](algo/tasks.md) | P0–P5 任务、依赖关系与阻塞项 |
 | [P1 宽度量测报告](algo/reports/p1-measure.md) | 当前合成自检报告；真实指标待现场验证 |
+| [P3 RoI 定位报告](algo/reports/p3-roi.md) | RPN 结构、合成训练与冒烟指标 |
+| [P4 反光检测报告](algo/reports/p4-reflect.md) | YOLOv3-5FL + SPP 结构与当前收敛情况 |
+| [P5 ONNX 与推理性能](algo/reports/p5-onnx.md) | ONNX 导出、数值对拍与 CPU 推理耗时基线 |
+| [演示权重报告](algo/reports/demo-weights.md) | 合成数据集、RPN 训练与 20/20 端到端演示 |
+| [RKNN（RK3588）](algo/reports/npu-rknn.md) | RK3588 NPU 转换/验证脚本；当前板为 QCS8550，备用 |
 
 ## 硬件
 
@@ -23,6 +28,16 @@
 | [相机与镜头选型](hardware/hikrobot-usb-camera-comparison.md) | HIKROBOT USB 3.0 相机横向对比和最终选型 |
 | [相机与镜头选型 PDF](hardware/hikrobot-usb-camera-comparison.pdf) | 便于汇报和分享的 PDF 版本 |
 | [第一批采购清单](hardware/first-procurement-list.md) | 首台相机、镜头、线缆、安装件和到货验收要求 |
+
+## 板端部署与 NPU
+
+| 文档 | 内容 |
+|---|---|
+| [RK3588 部署说明](../host/DEPLOY-RK3588.md) | 交叉编译、上板、systemd、GUI 板端构建 |
+| [相机接入（MVS）](../host/deploy/CAMERA-MVS.md) | 海康 MVS 安装、udev、采集脚本与排障 |
+| [QCS8550 NPU](../host/deploy/NPU-QCS8550.md) | AidLite/SNPE/QNN 路线与板端探测 |
+| [AidLite/NPU 测试流程](../host/deploy/AIDLITE-TEST-PLAN.md) | 板端测试步骤、记录模板与纪律 |
+| [RKNN 前置清单](../host/deploy/RKNN-CHECKLIST.md) | RK3588 备用方案的转换与验证清单 |
 
 ## 项目
 

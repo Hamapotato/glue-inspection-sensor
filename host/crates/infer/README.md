@@ -62,7 +62,9 @@ reflect:
 - 仅开 YOLO：正常/过窄/过宽 → `REFLECTION_SUSPECT`，断胶仍 `BROKEN`，无胶仍 `NO_ROI`，坏图仍 `NO_QUALITY`；
 - 训练后的权重接入后，才可做"判定级"对拍（E-08）。
 
-## 5. RKNN（可选 feature `rknn`，RK3588 NPU）
+## 5. 可选推理后端
+
+### 5.1 RKNN（feature `rknn`，RK3588 NPU）
 
 `glue-infer` 支持用 RKNN 运行库执行同一套 RPN 推理（预处理、anchors、解码、NMS 与 ONNX 路径共用）：
 
@@ -88,7 +90,7 @@ python3 scripts/verify_rknn.py --rknn outputs/demo/rknn/rpn.rknn --onnx outputs/
 
 失败行为：运行库缺失、模型形状不符时 `detect()` 返回错误，pipeline 回退启发式并把原因写入 `FrameResult.notes`（不静默降级）。
 
-## 5.1 AidLite 后端（feature `aidlite`，QCS8550/AidLux）
+### 5.2 AidLite 后端（feature `aidlite`，QCS8550/AidLux）
 
 AidLite 只有 C++/Python 接口，Rust 侧通过**常驻 Python 子进程**调用（`scripts/aidlite_server.py`，GLUE 二进制协议），
 预处理/anchors/解码/NMS 与 ONNX 路径共用，便于直接对比耗时。

@@ -30,7 +30,7 @@
 | 存储 | `rusqlite`（bundled SQLite） | 表结构变更必须写迁移或重建说明 |
 | 图像 | `image` crate（png/jpeg/bmp） | 不在 GUI 线程做重计算 |
 | 构建 | MSVC 2022 Build Tools + Windows SDK | 构建前加载 `vcvars64.bat`（`build.bat` 已封装） |
-| 平台 | Windows x64 优先；crates/agent 交叉编译到 aarch64-musl（RK3588） | 不引入仅 Windows 可用的 crate（除非隔离） |
+| 平台 | Windows x64 优先；crates/agent 交叉编译到 aarch64-musl（RK3588 / QCS8550 Ubuntu） | 不引入仅 Windows 可用的 crate（除非隔离） |
 
 ---
 
@@ -196,9 +196,9 @@ cargo clippy --all-targets -- -D warnings
 3. `state.rs` 暴露字段，`ui.rs` 只做展示；
 4. 报告中注明"实测"与"样本量"。
 
-### 9.3 接入相机（后续）
+### 9.3 相机（已完成，参考现有实现）
 
-1. 新建 `glue-camera` crate，实现 `FrameSource` trait；
-2. 采集线程独立，通过有界队列送帧；
-3. 不允许在 UI 线程调用 SDK 阻塞接口；
-4. 掉线/超时按架构文档 §4.4 降级。
+1. `glue-camera` 已实现 `FrameSource` 与 command 后端（GLUE 帧协议），MVS 由 `scripts/camera_mvs.py` 接入；
+2. GUI 相机页用独立工作线程，不阻塞 UI；
+3. 掉线/超时由采集线程报错，状态栏显示；详细步骤见 `deploy/CAMERA-MVS.md`；
+4. 推理后端：`--features infer`（ONNX/tract）、`--features aidlite`（AidLux）、`--features rknn`（RK3588）。

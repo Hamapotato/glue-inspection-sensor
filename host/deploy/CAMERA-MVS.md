@@ -86,7 +86,8 @@ cd /opt/glue     # 或仓库根目录
 | 路线 | 配置 | 构建要求 |
 | --- | --- | --- |
 | CPU（ONNX / tract） | `configs/experiments/camera-rpn.yaml` | 板端原生 `cargo build --release -p glue-agent --features infer`；GUI 默认已编入 |
-| NPU（RKNN） | `configs/experiments/camera-rknn.yaml` | 先按 `docs/algo/reports/npu-rknn.md` 转换出 `.rknn`，再 `--features rknn` 构建 |
+| NPU（QCS8550/AidLite） | `configs/experiments/camera-aidlite.yaml` | `--features aidlite` 构建；AidLite 走 CPU/GPU，QNN NPU 需 `.ctx.bin`，见 [NPU-QCS8550.md](NPU-QCS8550.md) |
+| NPU（RK3588/RKNN，备用） | `configs/experiments/camera-rknn.yaml` | 先转换出 `.rknn`，再 `--features rknn` 构建，见 [RKNN-CHECKLIST.md](RKNN-CHECKLIST.md) |
 
 ```bash
 # CPU 推理 + 相机

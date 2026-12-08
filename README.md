@@ -4,6 +4,8 @@
 
 本项目以学位论文《基于机器视觉的车身涂胶在线检测系统研究》为技术起点，从三相机圆形视觉传感器复现逐步演进到基于 RK3588 的边缘计算产品。
 
+> 当前板端验证平台：AidLux / Qualcomm QCS8550（广翼智联 FV04）；RK3588 为目标产品平台。
+
 GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-inspection-sensor)
 
 ## 项目状态
@@ -14,6 +16,8 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 制定从论文复现到 RK3588 边缘计算产品的开发路线
 - [x] 完成传统视觉量测链路的可运行原型和合成数据验证
 - [x] 完成首台 `MV-CB016-10UM-S` 相机与 MVS 环境准备
+- [x] 完成相机采集（MVS）与 RPN 推理（CPU/ONNX）接入软件
+- [x] 完成板端相机链路、推理链路与分阶段耗时实测（QCS8550）
 - [ ] 完成机械结构设计
 - [ ] 完成主控板和 LED 灯板原理图、PCB
 - [ ] 完成单相机标定、固定工位和真实尺寸验证

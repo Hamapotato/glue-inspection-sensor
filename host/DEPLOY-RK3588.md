@@ -1,6 +1,7 @@
 # 在 RK3588 上部署上位机
 
 > 目标平台：RK3588（aarch64，Debian/Ubuntu 系 BSP），无显示器也能跑检测服务；需要界面时按第 5 节构建 GUI。
+> 当前验证板：Qualcomm QCS8550 / AidLux（aarch64 Ubuntu 容器），静态 musl 二进制同样可用；NPU 见 [NPU-QCS8550.md](deploy/NPU-QCS8550.md)。
 > 当前交付形态：**无界面检测服务 `glue-agent`（静态 musl，单文件，无系统依赖）** + 可选 GUI。
 
 ---

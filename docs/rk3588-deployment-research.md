@@ -202,4 +202,4 @@ RK3588 的媒体链路与 x86 不同，建议这样组织：
 - [OV9281 全局快门驱动（Linux 内核源码）](https://raw.githubusercontent.com/raspberrypi/linux/e850ab437a2d0fa607d410b7bae62f90fb941430/drivers/media/i2c/ov9281.c)
 - [OV9281 模组供应信息](https://www.cammodule.com.cn/news1095565.html)
 - 论文：《基于机器视觉的车身涂胶在线检测系统研究》（第 2、3、4 章）
-- 仓库内文档：[产品开发路线](product-development-roadmap.md)、[复现 BOM](reproduction-bom.md)、[相机对比](hikrobot-usb-camera-comparison.md)
+- 仓库内文档：[产品开发路线](project/product-development-roadmap.md)、[复现 BOM](hardware/reproduction-bom.md)、[相机对比](hardware/hikrobot-usb-camera-comparison.md)

@@ -1,8 +1,8 @@
 # 上位机软件架构设计（Rust）
 
-> 版本 v0.1 ｜ 2026-11-15 ｜ 状态：**设计稿，未开始编码**
+> 版本 v0.2 ｜ 2026-11-22 ｜ 状态：**Windows 上位机与 Linux 板端已跑通；相机/推理已接入**
 > 参考对象：老师交付的 GlueInspect 课题验证包（`视觉检测_课题交付_20261102`，.NET 10 / WPF）
-> 相关文档：[产品开发路线](product-development-roadmap.md)、[RK3588 部署调研](rk3588-deployment-research.md)、[复现方案](algo/plan.md)
+> 相关文档：[产品开发路线](project/product-development-roadmap.md)、[RK3588 部署调研](rk3588-deployment-research.md)、[复现方案](algo/plan.md)
 
 ---
 
@@ -53,7 +53,7 @@
 | 算法 | U-Net 分割 + PatchCore | 传统量测 + RPN 定位 + YOLO 反光 |
 | 定位 | 模板匹配 | RPN（论文 3.1） |
 | 输出 | 界面 + 记录 | 界面 + 记录 + **报警 IO / 现场总线** |
-| 部署 | Windows x64 | Windows x64（首版）+ **aarch64 / RK3588**（目标） |
+| 部署 | Windows x64 | Windows x64（首版）+ aarch64 Ubuntu（QCS8550 验证板）；**RK3588（目标）** |
 | 语言 | C# | **C++（训练，libtorch）**、Rust（部署与量测）、Python（可选对照/工具） |
 
 ---
@@ -247,11 +247,12 @@ measure:    {bfs_connectivity, min_area_px, width: {standard_mm, warn_delta_mm, 
 calib:      {enabled, mm_per_px, pattern, square_mm}
 quality:    {enabled, min_mean, max_mean, max_overexposed_ratio, min_contrast, min_sharpness}
 decide:     {broken_min_rois, reflection_override}
-locate:     {enabled, type, weights, input_size, score_thr, pre_topk, post_topk, min_size, anchors_wh}
+locate:     {enabled, type(rpn|rknn|aidlite), weights, input_size, score_thr, pre_topk, post_topk, min_size, anchors_wh}
 reflect:    {enabled, type, weights, input_size, score_thr}
+camera:     {enabled, source(command), command}
 ```
 
-**推理接入**：`locate.enabled=true` 时用 `glue-infer::RpnDetector` 输出 RoI（`reflect.enabled=true` 时用 `YoloDetector` 做反光复判）；推理失败/未检出时回退启发式定位，并把原因写入 `FrameResult.notes`（不静默降级）。
+**推理接入**：`locate.enabled=true` 时用 `glue-infer` 输出 RoI（`locate.type=rpn` 为 tract/ONNX，`rknn` 为 RK3588 NPU，`aidlite` 为 QCS8550/AidLux 的 Python 子进程后端）；`reflect.enabled=true` 时用 `YoloDetector` 做反光复判；推理失败/未检出时回退启发式定位，并把原因写入 `FrameResult.notes`（不静默降级）。
 
 **质量门控**（工程增强，论文未设此环节）：流水线在定位前计算灰度均值、p95−p05 对比度、饱和像素比例与 Laplacian 方差（清晰度），任一越界即返回 `NO_QUALITY`（"无法判定"），不进入定位与量测，避免把坏图误判为缺陷。阈值全部来自 `quality:` 配置段。
 
@@ -507,7 +508,7 @@ Running →(相机断线)→ Degraded →(重连成功)→ Running
 | 平台 | 方式 |
 | --- | --- |
 | Windows x64 | `cargo build --release` 单 exe；配置/模型/配方放 `%PROGRAMDATA%\GlueInspect\`；日志 `%LOCALAPPDATA%\GlueInspect\logs\` |
-| aarch64/RK3588 | `scripts/build-aarch64.ps1` 交叉编译 `glue-agent`（aarch64-musl 静态单文件）+ systemd；详见 [host/DEPLOY-RK3588.md](host/DEPLOY-RK3588.md) |
+| aarch64（RK3588 / QCS8550） | `scripts/build-aarch64.ps1` 交叉编译 `glue-agent`（aarch64-musl 静态单文件）+ systemd；详见 [host/DEPLOY-RK3588.md](../host/DEPLOY-RK3588.md)；QCS8550 见 [NPU-QCS8550](../host/deploy/NPU-QCS8550.md) |
 | 安装 | 首版绿色包（zip）；后续可做 MSI |
 | 升级 | 替换二进制 + 配置迁移脚本；模型按版本目录并存 |
 
@@ -521,10 +522,10 @@ Running →(相机断线)→ Degraded →(重连成功)→ Running
 | M1 内核 | core/vision/pipeline/cli + 单测 | `cargo test` 全绿；CLI 出 JSON |
 | M2 双实现对照 | Python/Rust 同图比对 | 宽度差 ≤ 1 px、判定一致 |
 | M2.5 训练迁移 | C++/libtorch 训练工程（RPN + YOLO）、与 Python 单 batch 数值对照 | 误差 ≤ 1e-5；同数据同超参可收敛 |
-| M3 推理 | `glue-infer`（tract）已接入 pipeline（`locate.enabled` / `reflect.enabled` 开关） | 数值对拍 <1e-6；随机权重冒烟验证链路；训练权重后的端到端判定对拍与板端性能待做 |
-| M4 相机 | `glue-camera` 命令后端 + MVS 脚本（单路）；三路/触发/8 h 未做 | 单路连续采集可运行，长时间稳定性待测 |
+| M3 推理 | `glue-infer` 已接入 pipeline（ONNX/tract、AidLite、RKNN 三种后端，配置开关） | 数值对拍 <1e-6；演示权重端到端 20/20；板端 RPN 定位 p50 23.81 ms；AidLite 静态 ONNX invoke 约 12.96 ms；QCS8550 NPU 可行性已用官方模型验证（2.27 ms） |
+| M4 相机 | `glue-camera` 命令后端 + MVS 脚本（单路）；GUI 相机页；三路/触发/8 h 未做 | 单路 1440×1080 连续采集可运行；长时间稳定性待测 |
 | M5 界面 | `glue-app`（5 页面 + 叠加渲染 + SQLite 历史/统计） | ✅ 文件回放闭环可演示（相机版待接） |
-| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；RK3588 跑通 |
+| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；aarch64 Ubuntu（QCS8550）跑通；RK3588 待验证 |
 
 ---
 

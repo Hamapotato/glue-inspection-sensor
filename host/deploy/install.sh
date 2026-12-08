@@ -35,6 +35,7 @@ cp -f "$SRC/README.txt" "$PREFIX/README.txt" 2>/dev/null || true
 cp -f "$SRC/deploy/CAMERA-MVS.md" "$PREFIX/CAMERA-MVS.md" 2>/dev/null || true
 cp -f "$SRC/deploy/RKNN-CHECKLIST.md" "$PREFIX/RKNN-CHECKLIST.md" 2>/dev/null || true
 cp -f "$SRC/deploy/AIDLITE-TEST-PLAN.md" "$PREFIX/AIDLITE-TEST-PLAN.md" 2>/dev/null || true
+cp -f "$SRC/deploy/NPU-QCS8550.md" "$PREFIX/NPU-QCS8550.md" 2>/dev/null || true
 chmod +x "$PREFIX/verify.sh" 2>/dev/null || true
 
 echo "[3/4] 创建系统用户 glue（已存在则跳过）"

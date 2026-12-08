@@ -51,27 +51,33 @@
 
 ## P3 RoI 定位（2 周）
 
+> 注：B-01~B-04、B-07 的验证均为**合成数据冒烟**（见 [P3 报告](reports/p3-roi.md)），不是论文指标。
+
 | ID | 任务 | 产出 | 验收 |
 |---|---|---|---|
 | [x] B-01 | 数据集与 DataLoader（按工件划分） | `algo/data.py` | 划分不泄漏 |
 | [x] B-02 | K-means 先验框 | `algo/geometry.py`（已有） | 9 个 anchor，可视化 |
-| [x] B-03 | RPN 网络 + DIoU 损失 | `wip/b1-b2`：`algo/net/rpn.py` | 训练能收敛 |
-| [x] B-04 | CIoU-NMS 推理 | 同上 | 与标准 NMS 对比图 |
+| [x] B-03 | RPN 网络 + DIoU 损失 | `feat/b1-b2-models`：`algo/net/rpn.py` | 合成数据可收敛（P3 报告） |
+| [x] B-04 | CIoU-NMS 推理 | 同上 | 与标准 NMS 对比表（合成，P3 §5） |
 | [ ] B-05 | 消融：IoU/GIoU/DIoU/CIoU（表 3-1） | `eval` 脚本 | 4 组 IoU + 耗时 |
 | [ ] B-06 | 消融：NMS vs CIoU-NMS × 阈值（表 3-2） | 同上 | 5 阈值 × 2 方法 |
 | [x] B-07 | 平均 IoU 评测与报告 | `docs/algo/reports/p3-roi.md` | 对齐 99% 口径 |
 
 ## P4 反光检测（2 周）
 
+> 注：结构已完成并可训练，但合成反光小目标尚未收敛（[P4 报告](reports/p4-reflect.md)），B-12 待模型收敛后复测。
+
 | ID | 任务 | 产出 | 验收 |
 |---|---|---|---|
-| [x] B-08 | YOLOv3 基线 | `wip/b1-b2`：`algo/net/yolo.py` | 能训练/推理 |
+| [x] B-08 | YOLOv3 基线 | `feat/b1-b2-models`：`algo/net/yolo.py` | 能训练/推理 |
 | [x] B-09 | 5 层特征层（YOLOv3-5FL） | 同上 | 5 个输出尺度 |
 | [x] B-10 | SPP 模块（4/2/1） | 同上 | 21 bin |
 | [ ] B-11 | 四组消融（表 3-4） | `eval` 脚本 | 逐图 IoU + 耗时 |
-| [x] B-12 | 反光召回评测 | `docs/algo/reports/p4-reflect.md` | 对齐 97% 口径 |
+| [ ] B-12 | 反光召回评测 | `docs/algo/reports/p4-reflect.md`（骨架） | 模型收敛后复测 97% 口径 |
 
 ## P5 对标与收尾（1 周）
+
+> 性能基线（2026-11-18，i7-13650HX，1280×960）：传统链路 p50 10.1 ms（满足 30 fps）；RPN p50 34.4 ms / YOLO p50 50.1 ms / 双开 74.2 ms（CPU 不满足 30 fps，需 NPU/量化）。详见 [p5-onnx.md](reports/p5-onnx.md) §7。
 
 | ID | 任务 | 产出 | 验收 |
 |---|---|---|---|
@@ -79,6 +85,10 @@
 | [ ] E-02 | 总对照表 | `docs/algo/reports/summary.md` | 论文值/复现值/偏差原因 三列 |
 | [ ] E-03 | 版本与复现说明 | `docs/algo/reproduce.md` | 他人可照做 |
 | [ ] E-04 | 结论与后续建议 | 同上 | 明确哪些能复现、哪些不能 |
+| [x] E-05 | ONNX 导出与数值对拍（B1/B2） | `scripts/export_onnx.py`、`docs/algo/reports/p5-onnx.md` | 两模型可导出，onnxruntime 与 PyTorch 最大误差 ≤1e-4 |
+| [x] E-06 | Rust 端 ONNX 推理与对拍（tract） | `host/crates/infer`、`scripts/check_infer_parity.py` | 与 onnxruntime 对拍 ≤1e-5（实测 <1e-6） |
+| [x] E-07 | RPN/YOLO 接入 pipeline（配置开关 + 回退 + 反光复判） | `glue-core::ObjectDetector`、`glue-pipeline::Detectors` | 随机权重冒烟通过；判定级对拍见 E-08 |
+| [ ] E-08 | 端到端判定对拍（训练权重后） | 对拍脚本 | 同一批图判定码 100% 一致 |
 
 ---
 
