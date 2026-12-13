@@ -3,7 +3,29 @@
 > 日期：2026-12-13
 > 主线：胶条分割模型 + 旋转扫描矩形 + 边缘中点曲线
 
-## 1. 本轮完成
+## 1. 2026-12-13 资产整理与前端增强
+
+- 用户确认 BF2-F491 V2 Nvidia 分割模型为当前实际可用模型；
+- 将当前 `beifen-memory.sol` 整理为内部名和文件名均为
+  `glue_bf2f491_inspection_v2.sol` 的正式方案；
+- 保留原始方案副本，并记录正式方案在 VisionMaster 中再次保存后的当前哈希；
+  正式方案包含 144 个条目、120 个模块附件，当前保存时间为 15:15:32；
+- 将源数据 `D:\VMProjects\base\base\1` 完整复制到
+  `bf2-f491-real-v2-20261208`，681 个文件复制后 SHA-256 全部一致；
+- 将仓库根目录的 250 张分类照片和 52 MB 原始压缩包移入 V2 本地资产区，
+  分类照片按 `OK=125 / NG=2 / 未分类=123` 生成独立清单；
+- 数据集 `dataset.json` 记录 123 张图像，划分为 `97 / 26 / 0`；
+- 生成 681 行数据清单，记录相对路径、字节数和 SHA-256；
+- V2 模型、数据集和原始方案副本作为本地二进制资产保存，方案、说明和清单
+  进入 Git；
+- VM 结果查看器新增“双图同步”开关，开启时缩放、拖动和平移同步，关闭后
+  两边独立；同步策略冒烟测试和窗口 UI 开关验证通过；
+- 当前仍没有独立冻结测试集，资产归档不代表 S1-S4、Q1-Q6 或产线节拍已验收。
+
+资产入口见
+[BF2-F491 V2 资产包](../../deployment/visionmaster/glue_bf2f491_inspection_v2/README.md)。
+
+## 2. 2026-11-27 历史基线
 
 - 将 RPN、YOLO 反光检测、小波/Otsu 主链路、面积/骨架平均宽度、旧五类合成
   演示整体移入 `archive/legacy-paper-algorithm/`；
@@ -35,7 +57,7 @@
 - 保留单相机标定和像素到毫米换算能力；
 - 保留 VisionTrain `background/glue` 数据生成与导出能力。
 
-## 2. 当前可运行范围
+## 3. 当前可运行范围
 
 当前主线单元测试为 48 项，全部通过。
 
@@ -78,7 +100,7 @@ VisionMaster 输出原图、卡尺图
 - 端到端帧率和部署验收。
 - 查看器在真实产线节拍下的长时间运行、异常断电和磁盘占满测试。
 
-## 3. 当前产物
+## 4. 当前产物
 
 | 产物 | 位置 | 状态 |
 |---|---|---|
@@ -91,12 +113,13 @@ VisionMaster 输出原图、卡尺图
 | VisionTrain v5 数据 | `outputs/synthetic/visiontrain-glue-binary-v5/` | 已生成，非验收数据 |
 | M06 同轨迹验证集 | `outputs/m06-validation/glue-m06-matched-v1-100/` | 已生成，非验收数据 |
 | M06 首轮 VM 部署包 | `deployment/visionmaster/glue_m06_inspection_v1/` | 已归档，首轮人工运行 |
+| BF2-F491 V2 资产包 | `deployment/visionmaster/glue_bf2f491_inspection_v2/` | 方案、模型、数据和清单已归档；无冻结测试指标 |
 | VM 内存帧发送脚本 | `deployment/visionmaster/glue_m06_inspection_v1/scripts/VmFrameSender.cs` | 静态编译和协议冒烟通过；已接入正式 `.sol` |
 | VM 结果查看前端 | `deployment/vm-viewer/` | 已完成；通信、时间绑定、历史与清理冒烟通过 |
 | 查看器内存帧接收 | `deployment/vm-viewer/src/GlueInspect.VmViewer/` | 已实现；TCP 分包、像素转换、中文缺陷和 NG-only 保存冒烟通过 |
 | 旧实现归档 | `archive/legacy-paper-algorithm/` | 已完成 |
 
-## 4. 下一步
+## 5. 下一步
 
 1. 用 M06 同轨迹验证集记录正常、断胶、过窄、过宽和弯曲的逐类结果；
 2. 单独建立气泡冻结测试集，确认气泡判定口径、漏报和误报；

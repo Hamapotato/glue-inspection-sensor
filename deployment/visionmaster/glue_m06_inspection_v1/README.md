@@ -95,10 +95,11 @@ glue_m06_inspection_v1/
 3. 检查模型类别仍为 `background/glue`，执行模块为 CPU。
 4. 将图像源切换到 `validation/glue-m06-matched-v1-100/images`，先运行标准模板。
 5. 再按正常、断胶、过窄、过宽、弯曲顺序检查。
-6. 启动 VM 结果查看器：
+6. 双击本包根目录的 `start-viewer.cmd` 启动 VM 结果查看器。该脚本会调用
+   仓库中的 `deployment/vm-viewer/start-viewer.cmd`：
 
    ```text
-   D:\WORK\glue-inspection-sensor\deployment\vm-viewer\start-viewer.cmd
+   D:\WORK\glue-inspection-sensor\deployment\visionmaster\glue_m06_inspection_v1\start-viewer.cmd
    ```
 
 7. 先运行正常图确认前端收到 OK，再运行 NG 图确认双图、判定和中文缺陷类型

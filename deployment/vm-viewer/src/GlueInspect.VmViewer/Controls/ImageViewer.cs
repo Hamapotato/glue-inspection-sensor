@@ -9,6 +9,9 @@ namespace GlueInspect.VmViewer.Controls;
 /// <summary>支持滚轮缩放、右键拖动和平移的图片查看控件。</summary>
 public sealed class ImageViewer : Grid
 {
+    private const double MinScale = 0.02;
+    private const double MaxScale = 40;
+
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(
         nameof(Source),
         typeof(ImageSource),
@@ -20,6 +23,8 @@ public sealed class ImageViewer : Grid
         get => (ImageSource?)GetValue(SourceProperty);
         set => SetValue(SourceProperty, value);
     }
+
+    public event EventHandler<ImageViewportChangedEventArgs>? ViewportChanged;
 
     private readonly Canvas _content = new();
     private readonly Image _image = new() { Stretch = Stretch.None };
@@ -40,6 +45,21 @@ public sealed class ImageViewer : Grid
         SizeChanged += (_, _) => { if (!_userZoomed) Fit(); };
     }
 
+    public ImageViewport Viewport => new(
+        _scale.ScaleX,
+        _translate.X,
+        _translate.Y);
+
+    /// <summary>应用同步视口；此方法不触发 ViewportChanged，避免递归。</summary>
+    public void ApplyViewport(ImageViewport viewport)
+    {
+        var scale = Math.Clamp(viewport.Scale, MinScale, MaxScale);
+        _scale.ScaleX = _scale.ScaleY = scale;
+        _translate.X = viewport.OffsetX;
+        _translate.Y = viewport.OffsetY;
+        _userZoomed = true;
+    }
+
     public void Fit()
     {
         if (Source is null || ActualWidth <= 0 || ActualHeight <= 0)
@@ -50,6 +70,7 @@ public sealed class ImageViewer : Grid
         _translate.X = (ActualWidth - Source.Width * scale) / 2;
         _translate.Y = (ActualHeight - Source.Height * scale) / 2;
         _userZoomed = false;
+        NotifyViewportChanged();
     }
 
     private void OnSourceChanged(DependencyPropertyChangedEventArgs e)
@@ -70,11 +91,12 @@ public sealed class ImageViewer : Grid
         var point = e.GetPosition(this);
         var before = ToImage(point);
         var factor = e.Delta > 0 ? 1.18 : 1 / 1.18;
-        var scale = Math.Clamp(_scale.ScaleX * factor, 0.02, 40);
+        var scale = Math.Clamp(_scale.ScaleX * factor, MinScale, MaxScale);
         _scale.ScaleX = _scale.ScaleY = scale;
         _translate.X = point.X - before.X * scale;
         _translate.Y = point.Y - before.Y * scale;
         _userZoomed = true;
+        NotifyViewportChanged();
         e.Handled = true;
     }
 
@@ -108,6 +130,7 @@ public sealed class ImageViewer : Grid
         _translate.X = _dragOrigin.X + point.X - start.X;
         _translate.Y = _dragOrigin.Y + point.Y - start.Y;
         _userZoomed = true;
+        NotifyViewportChanged();
     }
 
     protected override void OnMouseUp(MouseButtonEventArgs e)
@@ -122,4 +145,12 @@ public sealed class ImageViewer : Grid
     private Point ToImage(Point point) => new(
         (point.X - _translate.X) / _scale.ScaleX,
         (point.Y - _translate.Y) / _scale.ScaleY);
+
+    private void NotifyViewportChanged() =>
+        ViewportChanged?.Invoke(this, new ImageViewportChangedEventArgs(Viewport));
+}
+
+public sealed class ImageViewportChangedEventArgs(ImageViewport viewport) : EventArgs
+{
+    public ImageViewport Viewport { get; } = viewport;
 }

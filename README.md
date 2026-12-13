@@ -30,6 +30,7 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 完成 VM 内存帧发送脚本、配置和二进制组帧冒烟测试
 - [x] 接入查看器内存帧接收、OK 零图片写入和 NG 原子保存
 - [x] 将内存帧脚本、图形输出和 TCP 接线归档到正式 `glue_m06_inspection_v1.sol`
+- [x] 归档当前 BF2-F491 V2 方案、实际 Nvidia 模型和真实图像数据集
 - [ ] 训练并部署经真实数据验证的胶条/背景分割模型
 - [ ] 完成真实相机标定、尺寸验证和缺陷验收
 
@@ -65,7 +66,9 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [VisionMaster 纯 VM 主线](docs/algo/visionmaster-pure-vm-mainline.md)
 - [VisionMaster 拖拽端到端 SOP](docs/algo/visionmaster-dragdrop-end-to-end.md)
 - [VisionMaster 内存图像帧传输](docs/algo/visionmaster-memory-frame.md)
+- [定点分段模板检测方案](docs/algo/fixed-position-template-inspection.md)
 - [M06 首轮部署包](deployment/visionmaster/glue_m06_inspection_v1/README.md)
+- [BF2-F491 V2 资产包](deployment/visionmaster/glue_bf2f491_inspection_v2/README.md)
 - [VM 结果查看器](deployment/vm-viewer/README.md)
 - [M06 同轨迹验证数据集](docs/algo/m06-matched-validation-dataset.md)
 - [任务清单](docs/algo/tasks.md)
@@ -122,3 +125,8 @@ VM 4.4 脚本 API 静态编译、帧字段和 OK 无缺陷明细冒烟测试通�
 已接入同一 TCP 二进制协议：两张图直接从内存解码显示，OK 不生成图片或历史
 记录，NG 原子写入历史目录。目前尚缺从正式方案连续运行、断线重连和实际
 节拍验证，因此不能声明整条产线链路已经验收。
+
+当前实际 V2 方案、Nvidia 模型和 123 张真实图像源数据已整理到
+`glue_bf2f491_inspection_v2`。模型可用性由用户确认；数据集当前划分为
+97/26/0，尚无独立冻结测试集，因此本资产归档不代表分割、缺陷或产线指标
+已经验收。

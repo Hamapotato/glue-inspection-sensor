@@ -19,6 +19,7 @@
 | [VisionTrain 训练与部署 SOP](algo/visiontrain-training-sop.md) | 胶条/背景二分类训练、评估和接入主线 |
 | [VisionMaster 部署流程](algo/visionmaster-deployment-sop.md) | VM 4.4 加载分割模型、输出掩膜、单图验证和接入主线 |
 | [VisionMaster 纯 VM 主线](algo/visionmaster-pure-vm-mainline.md) | VM 内完成分割、掩膜、边缘对轨迹、缺陷和 OK/NG 判断 |
+| [定点分段模板检测方案](algo/fixed-position-template-inspection.md) | 固定位置停止采图、按位置选择局部模板、汇总工件结果的方案设计 |
 | [VisionMaster 拖拽端到端 SOP](algo/visionmaster-dragdrop-end-to-end.md) | 从空方案开始，按顺序配置模块、订阅输入、连接流程并输出 OK/NG |
 | [VisionMaster 内存图像帧传输](algo/visionmaster-memory-frame.md) | C# 脚本将双图、判定和缺陷信息通过 TCP 二进制帧发送，避免逐帧落盘 |
 | [M06 同轨迹验证数据集](algo/m06-matched-validation-dataset.md) | 固定标准胶路的正常、断胶、宽窄和弯曲配对数据 |
@@ -29,7 +30,8 @@
 | 文档 | 内容 |
 |---|---|
 | [M06 首轮部署包](../deployment/visionmaster/glue_m06_inspection_v1/README.md) | 正式命名且含内存帧接线的 VM 方案、VM 440 CPU 模型、M06 配套验证集和当前事实边界 |
-| [VM 结果查看器](../deployment/vm-viewer/README.md) | 接收 VM 结果、按时间绑定双图、历史保存/回看、清理功能、构建和冒烟测试 |
+| [BF2-F491 V2 资产包](../deployment/visionmaster/glue_bf2f491_inspection_v2/README.md) | 当前实际 VM 方案、V2 Nvidia 分割模型、真实图像数据集、哈希和本地资产边界 |
+| [VM 结果查看器](../deployment/vm-viewer/README.md) | 接收 VM 结果、双图同步或独立缩放平移、历史保存/回看、清理功能、构建和冒烟测试 |
 
 ## 项目与流程
 

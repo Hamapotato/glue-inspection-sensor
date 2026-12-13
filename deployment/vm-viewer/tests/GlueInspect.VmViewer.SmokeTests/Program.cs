@@ -7,12 +7,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Media;
+using GlueInspect.VmViewer.Controls;
 using GlueInspect.VmViewer.Models;
 using GlueInspect.VmViewer.Services;
 
 var testRoot = Path.Combine(Path.GetTempPath(), $"GlueVmViewerTests-{Guid.NewGuid():N}");
 try
 {
+    TestViewportSynchronization();
     TestDefectTypePresentation();
     await TestMemoryFrameReceiverAsync();
     await TestMemoryFramePersistenceAsync(testRoot);
@@ -25,6 +27,48 @@ finally
 {
     if (Directory.Exists(testRoot))
         Directory.Delete(testRoot, recursive: true);
+}
+
+static void TestViewportSynchronization()
+{
+    var applied = new List<(ImageViewPane Pane, ImageViewport Viewport)>();
+    var synchronizer = new ImageViewportSynchronizer(
+        isEnabled: true,
+        (pane, viewport) => applied.Add((pane, viewport)));
+    var originalViewport = new ImageViewport(1.5, 10, 20);
+    var caliperViewport = new ImageViewport(2.25, -30, 45);
+
+    synchronizer.Report(ImageViewPane.Original, originalViewport);
+    Assert(applied.Count == 1, "同步开启时未更新另一图片窗格");
+    Assert(
+        applied[0].Pane == ImageViewPane.Caliper
+        && applied[0].Viewport == originalViewport,
+        "原图视口未同步到卡尺图");
+
+    synchronizer.Report(ImageViewPane.Caliper, caliperViewport);
+    Assert(
+        applied.Count == 2
+        && applied[1].Pane == ImageViewPane.Original
+        && applied[1].Viewport == caliperViewport,
+        "卡尺图视口未同步到原图");
+
+    synchronizer.SetEnabled(false);
+    applied.Clear();
+    synchronizer.Report(ImageViewPane.Original, new ImageViewport(3, 1, 2));
+    Assert(applied.Count == 0, "同步关闭后仍错误更新另一图片窗格");
+
+    synchronizer.Report(ImageViewPane.Caliper, caliperViewport);
+    Assert(applied.Count == 0, "同步关闭后第二次操作仍错误同步");
+    Assert(
+        synchronizer.MasterPane == ImageViewPane.Caliper,
+        "同步关闭时未记录最后操作的图片窗格");
+
+    synchronizer.SetEnabled(true);
+    Assert(
+        applied.Count == 1
+        && applied[0].Pane == ImageViewPane.Original
+        && applied[0].Viewport == caliperViewport,
+        "重新开启同步时未以最后操作窗格为准");
 }
 
 static void TestDefectTypePresentation()
