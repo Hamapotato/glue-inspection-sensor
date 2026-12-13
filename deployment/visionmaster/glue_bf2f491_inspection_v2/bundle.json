@@ -1,0 +1,125 @@
+{
+  "bundle_version": "glue-bf2f491-inspection-v2",
+  "created_at": "2026-12-13",
+  "status": "assets_organized_model_user_confirmed_usable_not_metric_validated",
+  "solution": {
+    "path": "solution/glue_bf2f491_inspection_v2.sol",
+    "internal_solution_name": "glue_bf2f491_inspection_v2",
+    "source_path": "D:\\WORK\\glue-inspection-sensor\\deployment\\visionmaster\\glue_m06_inspection_v1\\solution\\beifen-memory.sol",
+    "source_copy_path": "source/beifen-memory.sol",
+    "source_sha256": "A1DBA5C453EFEF94668F74A898C7B24BE64A12762F3B7D42CCAF4FB7BDF17B19",
+    "source_size_bytes": 63983361,
+    "sha256": "E007338D07D4DB9FF715DBD833E7BE7348B184E138A6215320A66611DBFCA797",
+    "size_bytes": 64034323,
+    "archive_entries": 144,
+    "module_attachments": 120,
+    "last_saved_in_visionmaster": "2026-12-13 15:15:32",
+    "formalization": {
+      "source_name": "beifen-memory",
+      "formal_name": "glue_bf2f491_inspection_v2",
+      "same_name_changed_entries": [
+        "SolutionFile/UiParamData/_10000+1+IMVSProcessControl",
+        "SolutionFile/VmServer.xml",
+        "SolutionFile/MoudleFrame"
+      ],
+      "attachment_group_renamed_from": "029400-029404",
+      "attachment_group_renamed_to": "031640-031644",
+      "attachment_set_replaced": true,
+      "legacy_name_remaining": false
+    }
+  },
+  "model": {
+    "formal_name": "glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin",
+    "path": "models/glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin",
+    "source_path": "D:\\VMProjects\\base\\data\\1\\Flaw_1_100_202612081847046_V2_Nvidia.bin",
+    "source_name": "Flaw_1_100_202612081847046_V2_Nvidia.bin",
+    "size_bytes": 4147691,
+    "sha256": "BE4E70194BC104B4733C8118BAE8954642CE7297447236C19D9BF813BA96CB46",
+    "copy_mode": "byte_identical_rename",
+    "user_confirmed_usable": true,
+    "user_confirmed_as_current_model": true
+  },
+  "dataset": {
+    "path": "dataset/bf2-f491-real-v2-20261208",
+    "source_path": "D:\\VMProjects\\base\\base\\1",
+    "dataset_version": "bf2-f491-real-v2-20261208",
+    "source": "real",
+    "copy_verified": true,
+    "file_count": 681,
+    "total_bytes": 247674777,
+    "extension_counts": {
+      "jpg": 246,
+      "png": 202,
+      "json": 226,
+      "txt": 5,
+      "xml": 1,
+      "zip": 1
+    },
+    "dataset_json": {
+      "image_count": 123,
+      "train": 97,
+      "val": 26,
+      "test": 0,
+      "categories": [
+        "background",
+        "glue"
+      ]
+    },
+    "frozen_test_set": false,
+    "acceptance_eligible": false
+  },
+  "dataset_manifest": {
+    "path": "dataset-manifest.csv",
+    "rows": 681,
+    "size_bytes": 75830,
+    "sha256": "2309276DE4474E09247FF66E5E350F04BD1B8484491DD456E5BE4782C7D2E20A"
+  },
+  "classified_photos": {
+    "path": "photos/bf2-f491-classified",
+    "source_path": "D:\\WORK\\glue-inspection-sensor\\BF2-F491涂胶照片",
+    "file_count": 250,
+    "total_bytes": 107853852,
+    "counts": {
+      "ok": 125,
+      "ng": 2,
+      "unclassified": 123
+    },
+    "manifest": {
+      "path": "classified-photos-manifest.csv",
+      "rows": 250,
+      "size_bytes": 39604,
+      "sha256": "B5DAFF8C16C649A40C55FD2D5B6B66EB6B0C3365FEDBC4AF5D889F7DA22CC47E"
+    }
+  },
+  "photo_archive": {
+    "path": "archives/bf2-f491-glue-photos.zip",
+    "source_path": "D:\\WORK\\glue-inspection-sensor\\BF2-F491涂胶照片.zip",
+    "size_bytes": 52425141,
+    "sha256": "DDDA5F4BF9EDEBA99D982AD742313076223BACB12E735566D95A2E2889168773"
+  },
+  "git_policy": {
+    "tracked": [
+      "README.md",
+      "bundle.json",
+      "dataset-manifest.csv",
+      "classified-photos-manifest.csv",
+      "solution/glue_bf2f491_inspection_v2.sol"
+    ],
+    "local_only": [
+      "models/",
+      "dataset/",
+      "photos/",
+      "archives/",
+      "source/"
+    ]
+  },
+  "not_established": [
+    "frozen_real_test_metrics",
+    "real_defect_recall",
+    "real_false_positive_rate",
+    "real_pixel_scale",
+    "real_width_mae",
+    "inference_p50_p95",
+    "end_to_end_p50_p95"
+  ]
+}
