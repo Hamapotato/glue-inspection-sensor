@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "glue-vm-results-viewer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "status": "memory_receiver_smoke_verified_not_live",
   "platform": "windows",
   "framework": "net10.0-windows",
@@ -39,6 +39,7 @@
       "GIFR binary frame parsing",
       "fragmented and concatenated TCP frame receive",
       "Mono8 and RGB24 in-memory bitmap conversion",
+      "synchronized and independent dual-view zoom and pan",
       "defect type code to Chinese name mapping",
       "OK frame creates zero disk files",
       "NG frame atomically saves two PNG files and record.json",

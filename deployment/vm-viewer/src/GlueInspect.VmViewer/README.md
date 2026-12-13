@@ -1,6 +1,6 @@
 # GlueInspect VM Viewer
 
-> 状态：0.2.0；内存帧接收和 UI 冒烟测试通过，不包含检测算法。
+> 状态：0.3.0；内存帧接收和 UI 冒烟测试通过，不包含检测算法。
 
 独立的 VisionMaster 内存帧查看器。只负责：
 
@@ -12,6 +12,7 @@
 - OK 只刷新界面，不创建图片或历史目录；
 - NG 把两张图和 `record.json` 原子保存到 `D:\GlueVM\history`；
 - 回看 NG 历史、缩放、平移和适应窗口。
+- “双图同步”开关控制两张图片同步或独立缩放、平移。
 
 程序不引用 Core、Vision、Inference、Pipeline 或 Storage，也不执行检测算法。
 

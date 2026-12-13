@@ -31,7 +31,7 @@
 |---|---|
 | [M06 首轮部署包](../deployment/visionmaster/glue_m06_inspection_v1/README.md) | 正式命名且含内存帧接线的 VM 方案、VM 440 CPU 模型、M06 配套验证集和当前事实边界 |
 | [BF2-F491 V2 资产包](../deployment/visionmaster/glue_bf2f491_inspection_v2/README.md) | 当前实际 VM 方案、V2 Nvidia 分割模型、真实图像数据集、哈希和本地资产边界 |
-| [VM 结果查看器](../deployment/vm-viewer/README.md) | 接收 VM 结果、按时间绑定双图、历史保存/回看、清理功能、构建和冒烟测试 |
+| [VM 结果查看器](../deployment/vm-viewer/README.md) | 接收 VM 结果、双图同步或独立缩放平移、历史保存/回看、清理功能、构建和冒烟测试 |
 
 ## 项目与流程
 
