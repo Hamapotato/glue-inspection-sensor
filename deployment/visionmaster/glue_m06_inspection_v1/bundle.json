@@ -1,19 +1,28 @@
 {
   "bundle_version": "glue-m06-inspection-v1",
   "created_at": "2026-11-22",
+  "updated_at": "2026-12-13",
   "status": "memory_frame_solution_integrated_not_live_verified",
   "solution": {
     "path": "solution/glue_m06_inspection_v1.sol",
     "internal_solution_name": "glue_m06_inspection_v1",
-    "source_path": "D:\\VMProjects\\beifen-memory.sol",
-    "source_sha256": "2CF4103302F06A76A0F94522F9B2D50FE4D6D97B8C60E97FEE1FBC17A1708268",
-    "sha256": "A6AA801BA4B09A2F3528DF3C7ADD3451C832149722374914B669E1C4AB622A1A",
-    "size_bytes": 80942027,
+    "source_path": "D:\\WORK\\glue-inspection-sensor\\deployment\\visionmaster\\glue_m06_inspection_v1\\solution\\beifen-memory.sol",
+    "source_sha256": "2EB7A3E4494F791773F682EB0D102E7444DD9F8C9AB9ACE3A87CE5BB00344128",
+    "source_saved_at": "2026-12-13T15:06:32+08:00",
+    "user_confirmed_complete": true,
+    "sha256": "A08140A97BDF34F8A3E4D48EB7BD051ED5C7AAF08E1CB6ED14AD5294B2FE4B0A",
+    "size_bytes": 72681725,
     "archive_entries": 124,
+    "module_attachments": 100,
     "formalization": {
       "source_name": "beifen-memory",
       "formal_name": "glue_m06_inspection_v1",
       "internal_name_rewritten": true,
+      "changed_archive_entries": [
+        "SolutionFile\\VmServer.xml"
+      ],
+      "archive_entries_compared": 124,
+      "recompressed_after_rewrite": true,
       "legacy_name_remaining": false
     }
   },

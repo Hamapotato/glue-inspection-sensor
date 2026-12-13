@@ -8,6 +8,10 @@
 
 ## 1. 当前事实
 
+2026-12-13 用户确认，当前归档的 `beifen-memory.sol` 是正确配置的完整方案。
+归档时已清理同目录的两个旧 `.sol`，只保留正式命名的
+`solution/glue_m06_inspection_v1.sol`。
+
 用户已完成首轮 VisionMaster 方案运行，并人工观察到方案可以识别：
 
 - 断胶；
@@ -37,11 +41,12 @@
 本轮正式方案的来源是：
 
 ```text
-D:\VMProjects\beifen-memory.sol
+D:\WORK\glue-inspection-sensor\deployment\visionmaster\glue_m06_inspection_v1\solution\beifen-memory.sol
 ```
 
 归档时只改写方案内部 `VmServer.xml` 的 `SolutionName`，其余模块、脚本、
-图形收集、通信配置和附件保持来源文件内容。
+图形收集、通信配置和附件保持来源文件内容。逐条目比较确认两侧均为 124 个
+ZIP 条目，唯一内容差异为 `SolutionFile\VmServer.xml`。
 
 ## 3. 目录
 
@@ -66,7 +71,7 @@ glue_m06_inspection_v1/
 ```
 
 正式 `.sol` 明确纳入 Git，由 `.gitignore` 对该文件设置白名单；模型文件和
-验证图片仍默认作为本地部署资产，不进入 Git。当前方案约 80.9 MB，包含 124 个
+验证图片仍默认作为本地部署资产，不进入 Git。当前方案约 72.7 MB，包含 124 个
 压缩条目，其中包含 100 张 M06 模块附件图。
 
 验证集包含 100 张图像、100 张掩膜、100 份标签和 5 个说明/清单文件，
@@ -166,7 +171,10 @@ VM 脚本静态编译和协议冒烟测试：
 
 已检查：
 
-- 正式 `.sol` 可由 ZIP 工具完整打开，共 124 个条目；
+- `solution/` 目录只保留正式 `.sol`，旧方案和副本已清理；
+- 来源与正式 `.sol` 均可由 ZIP 工具完整打开，各 124 个条目、100 张模块附件；
+- 逐条目比较只发现 `SolutionFile\VmServer.xml` 的方案名发生变化，最终方案文件
+  重新压缩后大小为 72,681,725 字节；
 - 内部方案名为 `glue_m06_inspection_v1`，不残留 `beifen-memory`；
 - 方案内包含 `SENT_WITHOUT_DEFECT_DETAILS` 版本的帧发送脚本；
 - VM 4.4 脚本 API 静态编译和二进制帧字段冒烟测试通过；
@@ -181,6 +189,13 @@ VM 脚本静态编译和协议冒烟测试：
 - 真实产线节拍、长期稳定性和真实缺陷指标。
 
 这些未完成项不能用“方案文件已归档”代替。
+
+当前文件校验值：
+
+```text
+来源 SHA-256：2EB7A3E4494F791773F682EB0D102E7444DD9F8C9AB9ACE3A87CE5BB00344128
+正式 SHA-256：A08140A97BDF34F8A3E4D48EB7BD051ED5C7AAF08E1CB6ED14AD5294B2FE4B0A
+```
 
 ## 8. 常见问题
 
