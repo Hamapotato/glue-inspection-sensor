@@ -1,5 +1,6 @@
 //! `glue-cli`：检测单图/目录、生成合成样本、性能基准。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -50,6 +51,29 @@ enum Cmd {
         #[arg(long, default_value_t = 50)]
         iters: usize,
     },
+    /// 用 Rust/ONNX RPN 在指定 split 上评测并测速
+    EvalRpn {
+        #[arg(long, default_value = "configs/default.yaml")]
+        config: PathBuf,
+        #[arg(long)]
+        manifest: PathBuf,
+        #[arg(long)]
+        split: PathBuf,
+        #[arg(long, default_value = "data/raw")]
+        image_root: PathBuf,
+        #[arg(long, default_value = "data/labels/roi")]
+        labels: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        iters: usize,
+        #[arg(long)]
+        score_thr: Option<f64>,
+        #[arg(long)]
+        post_topk: Option<usize>,
+        #[arg(long)]
+        no_merge: bool,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -71,6 +95,29 @@ fn main() -> Result<()> {
             input,
             iters,
         } => bench(&config, &input, iters),
+        Cmd::EvalRpn {
+            config,
+            manifest,
+            split,
+            image_root,
+            labels,
+            iters,
+            score_thr,
+            post_topk,
+            no_merge,
+            out,
+        } => eval_rpn(
+            &config,
+            &manifest,
+            &split,
+            &image_root,
+            &labels,
+            iters,
+            score_thr,
+            post_topk,
+            no_merge,
+            out,
+        ),
     }
 }
 
@@ -285,6 +332,268 @@ fn bench(config: &Path, input: &Path, iters: usize) -> Result<()> {
     Ok(())
 }
 
+fn parse_csv_row(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cur.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => fields.push(std::mem::take(&mut cur)),
+            _ => cur.push(ch),
+        }
+    }
+    fields.push(cur);
+    fields
+}
+
+fn read_manifest_paths(path: &Path) -> Result<HashMap<String, String>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("读取 manifest 失败：{}", path.display()))?;
+    let mut lines = text.lines();
+    let header = parse_csv_row(lines.next().context("manifest 为空")?);
+    let clean = |s: &String| s.trim().trim_start_matches('\u{feff}').to_string();
+    let id_idx = header
+        .iter()
+        .position(|h| clean(h) == "image_id")
+        .context("manifest 缺少 image_id 列")?;
+    let path_idx = header
+        .iter()
+        .position(|h| clean(h) == "path")
+        .context("manifest 缺少 path 列")?;
+    let mut out = HashMap::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        let fields = parse_csv_row(line);
+        if fields.len() <= id_idx.max(path_idx) {
+            continue;
+        }
+        out.insert(clean(&fields[id_idx]), fields[path_idx].trim().to_string());
+    }
+    Ok(out)
+}
+
+fn read_split_order(path: &Path) -> Result<Vec<String>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("读取 split 失败：{}", path.display()))?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let id = line.trim().trim_start_matches('\u{feff}');
+        if !id.is_empty() && seen.insert(id.to_string()) {
+            out.push(id.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn read_label_boxes(path: &Path) -> Result<Vec<[f64; 4]>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("读取标注失败：{}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    let boxes = value
+        .get("boxes")
+        .and_then(|v| v.as_array())
+        .context("标注 JSON 缺少 boxes 数组")?;
+    let mut out = Vec::with_capacity(boxes.len());
+    for box_value in boxes {
+        let arr = box_value.as_array().context("bbox 不是数组")?;
+        if arr.len() != 4 {
+            bail!("bbox 必须包含 4 个数");
+        }
+        let mut b = [0.0f64; 4];
+        for (i, value) in arr.iter().enumerate() {
+            b[i] = value.as_f64().context("bbox 含非数值")?;
+        }
+        out.push(b);
+    }
+    Ok(out)
+}
+
+fn iou_xyxy(a: &[f64; 4], b: &[f64; 4]) -> f64 {
+    let iw = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+    let ih = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+    let inter = iw * ih;
+    let area_a = (a[2] - a[0]).max(0.0) * (a[3] - a[1]).max(0.0);
+    let area_b = (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
+    let union = area_a + area_b - inter;
+    if union <= 0.0 {
+        0.0
+    } else {
+        inter / union
+    }
+}
+
+fn best_iou(preds: &[glue_core::BBox], gts: &[[f64; 4]]) -> f64 {
+    let mut best = 0.0f64;
+    for pred in preds {
+        let pa = pred.to_array();
+        for gt in gts {
+            best = best.max(iou_xyxy(&pa, gt));
+        }
+    }
+    best
+}
+
+fn top1_iou(preds: &[glue_core::BBox], gts: &[[f64; 4]]) -> f64 {
+    let Some(pred) = preds.first() else {
+        return 0.0;
+    };
+    let pa = pred.to_array();
+    gts.iter()
+        .map(|gt| iou_xyxy(&pa, gt))
+        .fold(0.0f64, f64::max)
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() as f64 - 1.0) * p).round() as usize]
+}
+
+struct EvalCase {
+    image_id: String,
+    image: GrayImage,
+    gts: Vec<[f64; 4]>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_rpn(
+    config: &Path,
+    manifest: &Path,
+    split: &Path,
+    image_root: &Path,
+    labels: &Path,
+    iters: usize,
+    score_thr: Option<f64>,
+    post_topk: Option<usize>,
+    no_merge: bool,
+    out: Option<PathBuf>,
+) -> Result<()> {
+    let mut cfg = load_config(config, None)?;
+    if let Some(thr) = score_thr {
+        cfg.locate.score_thr = thr;
+    }
+    if let Some(k) = post_topk {
+        cfg.locate.post_topk = k;
+    }
+    if no_merge {
+        cfg.locate.merge_iom_thr = None;
+    }
+    if !cfg.locate.enabled {
+        bail!("eval-rpn 需要配置中 locate.enabled=true");
+    }
+    let (locate, _) = glue_infer::detectors_from_config(&cfg)?;
+    let detector = locate.context("未构建 RPN 检测器")?;
+    let manifest_paths = read_manifest_paths(manifest)?;
+    let split_ids = read_split_order(split)?;
+
+    let mut skipped_unlabeled = Vec::new();
+    let mut missing_manifest = Vec::new();
+    let mut cases = Vec::new();
+    for image_id in split_ids {
+        let Some(rel_path) = manifest_paths.get(&image_id) else {
+            missing_manifest.push(image_id);
+            continue;
+        };
+        let label_path = labels.join(format!("{image_id}.json"));
+        if !label_path.exists() {
+            skipped_unlabeled.push(image_id);
+            continue;
+        }
+        let image = GrayImage::from_file(image_root.join(rel_path))
+            .with_context(|| format!("读取图像失败：{rel_path}"))?;
+        let gts = read_label_boxes(&label_path)?;
+        cases.push(EvalCase {
+            image_id,
+            image,
+            gts,
+        });
+    }
+    if cases.is_empty() {
+        bail!("split 中没有可评测的已标注图像");
+    }
+    let iters = iters.max(1);
+
+    let cold_t0 = Instant::now();
+    let _ = detector.detect(&cases[0].image.data, cases[0].image.w, cases[0].image.h)?;
+    let cold_start_ms = cold_t0.elapsed().as_secs_f64() * 1000.0;
+
+    let mut times_ms = Vec::with_capacity(cases.len() * iters);
+    let mut top1_values = Vec::with_capacity(cases.len());
+    let mut best_values = Vec::with_capacity(cases.len());
+    let mut per_case = Vec::with_capacity(cases.len());
+    let total_t0 = Instant::now();
+    for iter in 0..iters {
+        for case in &cases {
+            let t0 = Instant::now();
+            let preds = detector.detect(&case.image.data, case.image.w, case.image.h)?;
+            times_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+            if iter == 0 {
+                let top1 = top1_iou(&preds, &case.gts);
+                let best = best_iou(&preds, &case.gts);
+                top1_values.push(top1);
+                best_values.push(best);
+                per_case.push(serde_json::json!({
+                    "image_id": case.image_id,
+                    "rois": preds.len(),
+                    "top1_iou": top1,
+                    "best_iou": best,
+                }));
+            }
+        }
+    }
+    let wall_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
+    times_ms.sort_by(|a, b| a.total_cmp(b));
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    let hit_rate =
+        |v: &[f64]| v.iter().filter(|&&x| x >= 0.5).count() as f64 / v.len().max(1) as f64;
+    let n = cases.len();
+    let summary = serde_json::json!({
+        "model": cfg.locate.weights,
+        "input_size": cfg.locate.input_size,
+        "score_thr": cfg.locate.score_thr,
+        "post_topk": cfg.locate.post_topk,
+        "n": n,
+        "iters": iters,
+        "skipped_unlabeled": skipped_unlabeled,
+        "missing_manifest": missing_manifest,
+        "cold_start_ms": cold_start_ms,
+        "infer_p50_ms": percentile(&times_ms, 0.5),
+        "infer_p95_ms": percentile(&times_ms, 0.95),
+        "infer_mean_ms": mean(&times_ms),
+        "throughput_fps": (n * iters) as f64 * 1000.0 / wall_ms.max(1e-9),
+        "mean_iou": mean(&best_values),
+        "hit_rate": hit_rate(&best_values),
+        "top1_mean_iou": mean(&top1_values),
+        "top1_hit_rate": hit_rate(&top1_values),
+        "cases": per_case,
+    });
+    println!(
+        "Rust RPN n={} ｜ mean IoU={:.4} ｜ Top-1 IoU={:.4} ｜ Top-1 hit={:.3} ｜ p50 {:.2} ms ｜ p95 {:.2} ms ｜ {:.1} fps",
+        n,
+        summary["mean_iou"].as_f64().unwrap_or(0.0),
+        summary["top1_mean_iou"].as_f64().unwrap_or(0.0),
+        summary["top1_hit_rate"].as_f64().unwrap_or(0.0),
+        summary["infer_p50_ms"].as_f64().unwrap_or(0.0),
+        summary["infer_p95_ms"].as_f64().unwrap_or(0.0),
+        summary["throughput_fps"].as_f64().unwrap_or(0.0),
+    );
+    if let Some(path) = out {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).ok();
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&summary)?)?;
+        println!("已写入 {}", path.display());
+    }
+    Ok(())
+}
+
 fn box_blur(img: &GrayImage, r: usize) -> GrayImage {
     let (w, h) = (img.w, img.h);
     let mut out = GrayImage::new(w, h, 0);
@@ -309,4 +618,23 @@ fn parse_size(s: &str) -> Result<(usize, usize)> {
     let w: usize = parts.next().unwrap_or("1280").parse()?;
     let h: usize = parts.next().unwrap_or("960").parse()?;
     Ok((w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_csv_row_handles_quotes() {
+        let fields = parse_csv_row("id,\"a,b\",value");
+        assert_eq!(fields, vec!["id", "a,b", "value"]);
+    }
+
+    #[test]
+    fn iou_uses_xyxy_coordinates() {
+        let a = [10.0, 10.0, 20.0, 20.0];
+        let b = [12.0, 12.0, 22.0, 22.0];
+        let expected = 64.0 / (100.0 + 100.0 - 64.0);
+        assert!((iou_xyxy(&a, &b) - expected).abs() < 1e-9);
+    }
 }

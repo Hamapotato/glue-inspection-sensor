@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -61,6 +63,45 @@ def _unletterbox_boxes(boxes: np.ndarray, scale: float, pad: tuple[int, int]) ->
     return out
 
 
+def _default_rpn_anchors_wh() -> np.ndarray:
+    """与 `RPNConfig.anchor_wh()` 一致的默认 9 个先验框宽高。"""
+    out = []
+    for scale in (32.0, 64.0, 128.0):
+        for ratio in (0.5, 1.0, 2.0):
+            out.append((scale * math.sqrt(ratio), scale / math.sqrt(ratio)))
+    return np.asarray(out, dtype=np.float32).reshape(-1, 2)
+
+
+def _make_rpn_anchors(feat_h: int, feat_w: int, stride: int,
+                      anchors_wh: np.ndarray) -> np.ndarray:
+    """NumPy 版 anchor 铺设，与 `algo.net.common.make_anchors` 顺序一致。"""
+    anchors_wh = np.asarray(anchors_wh, dtype=np.float32).reshape(-1, 2)
+    ys = (np.arange(feat_h, dtype=np.float32) + 0.5) * stride
+    xs = (np.arange(feat_w, dtype=np.float32) + 0.5) * stride
+    gy, gx = np.meshgrid(ys, xs, indexing="ij")
+    cx = gx.reshape(-1, 1)
+    cy = gy.reshape(-1, 1)
+    aw = anchors_wh[:, 0].reshape(1, -1)
+    ah = anchors_wh[:, 1].reshape(1, -1)
+    boxes = np.stack([cx - aw / 2, cy - ah / 2, cx + aw / 2, cy + ah / 2], axis=-1)
+    return boxes.reshape(-1, 4).astype(np.float32)
+
+
+def _decode_rpn_anchors(anchors: np.ndarray, deltas: np.ndarray) -> np.ndarray:
+    """NumPy 版 RPN 框解码，与 `algo.net.rpn.decode_boxes` 一致。"""
+    anchors = np.asarray(anchors, dtype=np.float32).reshape(-1, 4)
+    deltas = np.asarray(deltas, dtype=np.float32).reshape(-1, 4)
+    aw = np.maximum(anchors[:, 2] - anchors[:, 0], 1e-7)
+    ah = np.maximum(anchors[:, 3] - anchors[:, 1], 1e-7)
+    ax = (anchors[:, 0] + anchors[:, 2]) / 2.0
+    ay = (anchors[:, 1] + anchors[:, 3]) / 2.0
+    cx = deltas[:, 0] * aw + ax
+    cy = deltas[:, 1] * ah + ay
+    w = np.exp(np.clip(deltas[:, 2], -10.0, 10.0)) * aw
+    h = np.exp(np.clip(deltas[:, 3], -10.0, 10.0)) * ah
+    return np.stack([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], axis=1).astype(np.float32)
+
+
 # --------------------------------------------------------------------------- #
 # RoI 定位
 # --------------------------------------------------------------------------- #
@@ -90,14 +131,15 @@ class HeuristicRoILocator:
 
 
 class RPNLocator:
-    """RPN 定位（论文 3.1），加载 ``locate.weights`` 指向的权重。
+    """RPN 定位（论文 3.1），加载 ``locate.weights`` 指向的 ``.pt`` 或 ``.onnx``。
 
     - 结构：4 层 stride=2 卷积（stride 16）→ 3×3 → 分类/回归双头（见 ``algo.net.rpn``）；
     - 先验框：默认 9 个，可用 ``anchors_from_kmeans`` 由训练集统计；
     - 回归损失：DIoU（论文 3.1.3）；
     - 候选筛选：CIoU-NMS，阈值 0.5（论文 3.1.4、表 3-2）。
 
-    torch 与权重缺一不可，缺失时抛 ``ModelNotAvailableError``，由工厂降级。
+    ``.onnx`` 走 onnxruntime（C++ 后端），``.pt`` 走 PyTorch；缺失时抛
+    ``ModelNotAvailableError``，由工厂降级。
     """
 
     def __init__(self, cfg: Config):
@@ -108,6 +150,42 @@ class RPNLocator:
         path = Path(str(weights))
         if not path.exists():
             raise ModelNotAvailableError(f"locate.weights 文件不存在：{path}")
+        self.input_size = int(cfg.get("locate.input_size", 320))
+        self.score_thr = float(cfg.get("locate.score_thr", 0.5))
+        self.max_rois = int(cfg.get("locate.max_rois", 10))
+        self.min_size = float(cfg.get("locate.min_size", 8.0))
+        self.pre_nms_topk = int(cfg.get("locate.pre_nms_topk", 3000))
+        self.backend = "onnx" if path.suffix.lower() == ".onnx" else "torch"
+        self.session = None
+        self.input_name = ""
+        self.rpn_anchors = None
+        self.model = None
+        self.proposal_cfg = None
+        self.nms_type = str(cfg.get("locate.nms.type", "ciou_nms"))
+        self.nms_thr = float(cfg.get("locate.nms.thr", 0.5))
+        if self.backend == "onnx":
+            try:
+                import onnxruntime as ort
+            except Exception as exc:  # pragma: no cover - 环境相关
+                raise ModelNotAvailableError(f"onnxruntime 不可用（{exc}）") from exc
+
+            anchors = cfg.get("locate.anchors_wh")
+            if anchors is None:
+                sidecar = path.with_name("anchors.json")
+                if sidecar.exists():
+                    anchors = json.loads(sidecar.read_text(encoding="utf-8"))
+            anchors_wh = (_default_rpn_anchors_wh() if anchors is None
+                          else np.asarray(anchors, dtype=np.float32).reshape(-1, 2))
+            if len(anchors_wh) != 9:
+                raise ModelNotAvailableError(f"RPN ONNX 需要 9 个 anchor，当前为 {len(anchors_wh)}")
+            feat = self.input_size // 16
+            self.rpn_anchors = _make_rpn_anchors(feat, feat, 16, anchors_wh)
+            self.session = ort.InferenceSession(
+                str(path), providers=["CPUExecutionProvider"]
+            )
+            self.input_name = self.session.get_inputs()[0].name
+            return
+
         try:
             import torch  # noqa: F401
 
@@ -116,30 +194,69 @@ class RPNLocator:
             raise ModelNotAvailableError(f"torch 或 algo.net 不可用（{exc}）") from exc
 
         self.model = RPN.load(path)
-        self.input_size = int(cfg.get("locate.input_size", 320))
-        self.score_thr = float(cfg.get("locate.score_thr", 0.5))
-        self.max_rois = int(cfg.get("locate.max_rois", 10))
+        # 上层最多只取 max_rois 个框；提前截断 NMS 不改变前 K 个结果，但显著降低 CPU 开销。
         self.proposal_cfg = ProposalConfig(
-            nms_type=str(cfg.get("locate.nms.type", "ciou_nms")),
-            nms_thr=float(cfg.get("locate.nms.thr", 0.5)),
+            nms_type=self.nms_type,
+            nms_thr=self.nms_thr,
+            min_size=self.min_size,
+            post_nms_topk=self.max_rois,
         )
 
+    def _predict_onnx(self, canvas: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        import onnxruntime as ort  # noqa: F401
+
+        from .geometry import ciou_nms, nms
+
+        inp = canvas.astype(np.float32)[None, None] / 255.0
+        outputs = self.session.run(None, {self.input_name: inp})
+        cls = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+        reg = np.asarray(outputs[1], dtype=np.float32).reshape(-1, 4)
+        if cls.size != len(self.rpn_anchors):
+            raise RuntimeError(f"RPN 输出 anchor 数不匹配：{cls.size} vs {len(self.rpn_anchors)}")
+        scores = 1.0 / (1.0 + np.exp(-np.clip(cls.astype(np.float64), -60.0, 60.0)))
+        boxes = _decode_rpn_anchors(self.rpn_anchors, reg)
+        boxes[:, [0, 2]] = np.clip(boxes[:, [0, 2]], 0, self.input_size)
+        boxes[:, [1, 3]] = np.clip(boxes[:, [1, 3]], 0, self.input_size)
+        keep = (
+            (boxes[:, 2] - boxes[:, 0] >= self.min_size)
+            & (boxes[:, 3] - boxes[:, 1] >= self.min_size)
+            & (scores >= self.score_thr)
+        )
+        boxes, scores = boxes[keep], scores[keep]
+        if not len(boxes):
+            return np.zeros((0, 4), np.float32), np.zeros((0,), np.float64)
+        if len(boxes) > self.pre_nms_topk:
+            idx = np.argsort(-scores)[: self.pre_nms_topk]
+            boxes, scores = boxes[idx], scores[idx]
+        if self.nms_type == "ciou_nms":
+            kept = ciou_nms(boxes, scores, self.nms_thr, max_keep=self.max_rois)
+        else:
+            kept = nms(boxes, scores, self.nms_thr, max_keep=self.max_rois)
+        return boxes[kept], scores[kept]
+
     def predict(self, image: np.ndarray) -> list[Box]:
-        import torch
-
-        from .net.rpn import propose
-
         gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         canvas, scale, pad = _letterbox(gray, self.input_size)
-        tensor = torch.from_numpy(canvas.astype(np.float32) / 255.0)[None, None]
-        with torch.no_grad():
-            cls_logits, reg, anchors, _ = self.model(tensor)
-            boxes, scores = propose(cls_logits[0], reg[0], anchors,
-                                    (self.input_size, self.input_size), self.proposal_cfg)
-        if boxes.numel() == 0:
+        if self.backend == "onnx":
+            boxes, scores = self._predict_onnx(canvas)
+        else:
+            import torch
+
+            from .net.rpn import propose
+
+            tensor = torch.from_numpy(canvas.astype(np.float32) / 255.0)[None, None]
+            with torch.no_grad():
+                cls_logits, reg, anchors, _ = self.model(tensor)
+                boxes, scores = propose(
+                    cls_logits[0], reg[0], anchors,
+                    (self.input_size, self.input_size), self.proposal_cfg,
+                )
+            boxes = boxes.cpu().numpy()
+            scores = scores.cpu().numpy()
+        if len(boxes) == 0:
             return []
-        np_boxes = _unletterbox_boxes(boxes.cpu().numpy().astype(np.float64), scale, pad)
-        np_scores = scores.cpu().numpy().astype(np.float64)
+        np_boxes = _unletterbox_boxes(np.asarray(boxes, dtype=np.float64), scale, pad)
+        np_scores = np.asarray(scores, dtype=np.float64)
         h, w = gray.shape[:2]
         out: list[Box] = []
         for (x1, y1, x2, y2), score in zip(np_boxes, np_scores):

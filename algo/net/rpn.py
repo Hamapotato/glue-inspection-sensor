@@ -314,12 +314,11 @@ def propose(
     idx = scores.topk(topk).indices
     boxes, scores = boxes[idx], scores[idx]
 
-    keep_idx = (ciou_nms_torch(boxes, scores, cfg.nms_thr)
-                if cfg.nms_type == "ciou_nms" else nms_torch(boxes, scores, cfg.nms_thr))
+    keep_idx = (ciou_nms_torch(boxes, scores, cfg.nms_thr, max_keep=cfg.post_nms_topk)
+                if cfg.nms_type == "ciou_nms"
+                else nms_torch(boxes, scores, cfg.nms_thr, max_keep=cfg.post_nms_topk))
     boxes, scores = boxes[keep_idx], scores[keep_idx]
-    topk = min(cfg.post_nms_topk, scores.numel())
-    idx = scores.topk(topk).indices
-    return boxes[idx], scores[idx]
+    return boxes, scores
 
 
 # --------------------------------------------------------------------------- #

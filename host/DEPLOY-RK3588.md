@@ -88,12 +88,15 @@ cargo build --release -p glue-agent --features infer
 
 ## 4.2 RK3588 NPU（RKNN，可选；若板子是 QCS8550 请见 [deploy/NPU-QCS8550.md](deploy/NPU-QCS8550.md)）
 
-1. **转换（x86_64 Linux，不是板端）**：
+1. **转换（x86_64 Linux，或 TL3588-EVM 板端 aarch64 wheel）**：
    ```bash
    pip install rknn-toolkit2   # 版本需与板端 librknnrt.so 匹配
-   python3 scripts/export_rknn.py --onnx outputs/demo/onnx/rpn.onnx --out outputs/demo/rknn/rpn.rknn
+   python3 scripts/export_rknn.py \
+     --onnx outputs/bf2_f491_rpn_320_w32_e120_seed0/onnx/rpn-static.onnx \
+     --out outputs/bf2_f491_rpn_320_w32_e120_seed0/rknn/rpn-fp16.rknn \
+     --dataset outputs/bf2_f491_train_calib_flat --calib-count 50 --no-quant
    ```
-   校准图由脚本自动从 `outputs/demo_dataset/train` 生成（320×320 letterbox，uint8）。
+   TL3588-EVM 资料包 `Demo.zip` 内也提供 `rknn-toolkit2 2.3.2` 的 aarch64 wheel，可在板端 Python 3.10 venv 中直接转换；校准图由脚本自动生成（320×320 letterbox，uint8）。
 2. **拷到板端**：`.rknn` + `configs/experiments/demo-rknn.yaml`（含 `anchors_wh`）。
 3. **板端构建带 NPU 的二进制**：
    ```bash
@@ -108,9 +111,9 @@ cargo build --release -p glue-agent --features infer
    若运行库不在默认搜索路径：`export GLUE_RKNN_LIB=/usr/lib/librknnrt.so`。
 5. **验证**：`python3 scripts/verify_rknn.py --rknn outputs/demo/rknn/rpn.rknn --onnx outputs/demo/onnx/rpn.onnx`（板端，RKNN 与 ONNX 输出误差 < 0.05 视为通过）。
 
-> 注意：当前仓库未包含 `.rknn` 产物，也未在真实板端实测性能；转换与验证需在 x86 Linux + 板端分别执行。
+> 实测结论（2026-12-18，TL3588-EVM，`librknnrt.so 2.3.2`）：BF2-F491 FP16 `rpn-fp16.rknn` 验证集 Top-1 IoU `0.8625`、命中率 `96%`，locate p50 `6.55 ms`，完整链路 p50 `26.00 ms`（37.5 fps）；`verify_rknn.py` 10 张验证图最差 reg 误差 `0.03734 < 0.05` 通过。INT8 `rpn-int8.rknn` locate p50 `3.50 ms`，但 Top-1 IoU 降至 `0.7906`、reg 误差 `0.65907`，不推荐。`.rknn` 位于 gitignore 的 `outputs/`，不提交入库，详见 [docs/project/bf2-f491-rk3588-deploy.md](../docs/project/bf2-f491-rk3588-deploy.md)。
 
-**前置工作清单**：[deploy/RKNN-CHECKLIST.md](deploy/RKNN-CHECKLIST.md)（静态 ONNX、转换/验证脚本、`rknn_preflight.py` 检查项、当前外部缺口与执行顺序）。
+**前置工作清单**：[deploy/RKNN-CHECKLIST.md](deploy/RKNN-CHECKLIST.md)（静态 ONNX、转换/验证脚本、`rknn_preflight.py` 检查项与当前实测状态）。
 
 ## 4.3 相机（海康 MVS / USB3 Vision）
 
@@ -181,8 +184,8 @@ time ./bin/glue-agent --config configs/default.yaml --input samples --mm-per-px 
 
 ## 9. 已知限制
 
-1. **无相机**：当前只做文件回放；接 MVS 相机需要 `glue-camera`（MVS aarch64 SDK + BSP 内核驱动，需单独验证）；
-2. **无 NPU 推理**：RPN/YOLO 尚未导出 ONNX/RKNN，板端仅传统算法链路；
+1. **相机未接入当前板端**：当前已验证文件回放；TL3588-EVM 尚未接入海康相机（`lsusb` 未发现设备、`/opt/MVS` 未安装），相机链路需在硬件接入后验证；
+2. **NPU 推理范围**：BF2-F491 RPN 已通过 RKNN FP16 在 TL3588-EVM 上验证；YOLO 反光模型尚未导出/验证 RKNN；
 3. **GUI 交叉编译**：目前只给"板上原生编译"；Windows 交叉编译 GUI 需要 aarch64 glibc sysroot，未配置；
 4. **字体格式**：`.ttc` 集合字体若加载失败，改用 `.ttf`（如 `wqy-microhei.ttf`）并通过 `GLUE_FONT` 指定。
 

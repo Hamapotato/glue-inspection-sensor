@@ -1,6 +1,6 @@
 # ONNX 导出与数值一致性报告（B1/B2 模型）
 
-> 日期：2026-11-17 ｜ 脚本：`scripts/export_onnx.py` ｜ 代码：`algo/net/rpn.py`、`algo/net/yolo.py`
+> 日期：2026-11-17；2026-12-18 更新 ｜ 脚本：`scripts/export_onnx.py` ｜ 代码：`algo/net/rpn.py`、`algo/net/yolo.py`
 > 目的：验证两路模型能否导出 ONNX、onnxruntime 推理与 PyTorch 是否一致，为上位机/端侧推理（M3、RK3588）做准备。
 > **本报告只验证"可导出 + 数值一致"，不涉及任何检测精度指标。**
 
@@ -66,7 +66,7 @@ anchors 生成、RPN 解码 + NMS、YOLO 五尺度解码 + NMS、命令行原始
 
 1. **无训练权重参与**：本次是结构验证。等真实数据训练收敛后，用 `--rpn-weights` / `--yolo-weights` 重新导出并做同样的对拍（脚本已支持）；
 2. **已接入 pipeline**：Rust 侧 `glue-infer` 通过 `locate.enabled` / `reflect.enabled` 接入（失败回退启发式并写 `FrameResult.notes`）；判定级对拍待训练权重（E-08）；
-3. **RKNN 未验证**：ONNX → RKNN 转换需在 RK3588 工具链上执行（x86 Linux 上可用 rknn-toolkit2），本机 Windows 未做；
+3. **RKNN 已验证**：BF2-F491 RPN FP16 RKNN 已在 TL3588-EVM 上实测（验证集 Top-1 IoU `0.8625`、locate p50 `6.55 ms`、完整链路 p50 `26.00 ms` / `37.5 fps`），详见 [npu-rknn.md](npu-rknn.md)；
 4. **精度评测另算**：ONNX 一致性 ≠ 检测精度，指标评测仍按 `p0-spec.md` 的真实数据流程执行。
 
 ## 6. 复现命令
@@ -123,3 +123,5 @@ reflect: {enabled: true, type: yolo5fl, weights: outputs/onnx/yolo5fl.onnx, inpu
 ```
 
 限制：以上为**本机 x86 CPU** 实测，不能直接外推到 RK3588；随机权重与训练权重在同一结构下的卷积耗时应接近，但候选框数量会变，解码/NMS 成本会略降。
+
+> 2026-12-18 补充：TL3588-EVM 上 BF2-F491 RPN FP16 RKNN 实测 locate p50 `6.55 ms`、完整链路 p50 `26.00 ms`（`37.5 fps`）；INT8 对照 locate p50 `3.50 ms`，但精度未达验收阈值。板端实测证据见 [npu-rknn.md](npu-rknn.md)。

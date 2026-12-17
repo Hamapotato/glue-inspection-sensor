@@ -28,7 +28,12 @@ pub fn anchors_with_wh(h: usize, w: usize, stride: usize, wh: &[(f32, f32)]) -> 
             let cx = (x as f32 + 0.5) * stride as f32;
             let cy = (y as f32 + 0.5) * stride as f32;
             for (aw, ah) in wh {
-                out.push(Anchor { cx, cy, w: *aw, h: *ah });
+                out.push(Anchor {
+                    cx,
+                    cy,
+                    w: *aw,
+                    h: *ah,
+                });
             }
         }
     }
@@ -63,8 +68,8 @@ pub fn anchors(h: usize, w: usize, stride: usize, num: usize) -> Vec<Anchor> {
 pub fn decode(a: &Anchor, d: [f32; 4]) -> (f32, f32, f32, f32) {
     let cx = d[0] * a.w + a.cx;
     let cy = d[1] * a.h + a.cy;
-    let w = d[2].exp() * a.w;
-    let h = d[3].exp() * a.h;
+    let w = d[2].clamp(-10.0, 10.0).exp() * a.w;
+    let h = d[3].clamp(-10.0, 10.0).exp() * a.h;
     (cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
 }
 
@@ -96,31 +101,68 @@ pub fn proposals(
     post_topk: usize,
     min_size: f32,
 ) -> Vec<RpnBox> {
+    proposals_with_options(
+        anchors,
+        reg,
+        cls,
+        score_thr,
+        pre_topk,
+        post_topk,
+        min_size,
+        false,
+        0.5,
+        Some(0.3),
+        None,
+    )
+}
+
+/// 可配置后处理：与 Python `propose` 对齐的分数过滤、解码、裁剪、CIoU/标准 NMS 与可选合并。
+#[allow(clippy::too_many_arguments)]
+pub fn proposals_with_options(
+    anchors: &[Anchor],
+    reg: &[f32],
+    cls: &[f32],
+    score_thr: f32,
+    pre_topk: usize,
+    post_topk: usize,
+    min_size: f32,
+    nms_ciou: bool,
+    nms_thr: f32,
+    merge_iom_thr: Option<f32>,
+    canvas_size: Option<(f32, f32)>,
+) -> Vec<RpnBox> {
     let n = cls.len().min(anchors.len());
     if reg.len() < n * 4 {
         return Vec::new();
     }
-    let mut idx: Vec<usize> = (0..n).filter(|&i| sigmoid(cls[i]) >= score_thr).collect();
-    idx.sort_by(|&a, &b| sigmoid(cls[b]).total_cmp(&sigmoid(cls[a])));
-    idx.truncate(pre_topk);
-
-    let mut boxes: Vec<RpnBox> = idx
-        .into_iter()
-        .map(|i| {
-            let d = [reg[i * 4], reg[i * 4 + 1], reg[i * 4 + 2], reg[i * 4 + 3]];
-            let (x1, y1, x2, y2) = decode(&anchors[i], d);
-            RpnBox {
-                x1,
-                y1,
-                x2,
-                y2,
-                score: sigmoid(cls[i]),
-            }
-        })
-        .filter(|b| (b.x2 - b.x1) >= min_size && (b.y2 - b.y1) >= min_size)
-        .collect();
+    let mut boxes: Vec<RpnBox> = Vec::with_capacity(n);
+    for i in 0..n {
+        let score = sigmoid(cls[i]);
+        if score < score_thr {
+            continue;
+        }
+        let d = [reg[i * 4], reg[i * 4 + 1], reg[i * 4 + 2], reg[i * 4 + 3]];
+        let (mut x1, mut y1, mut x2, mut y2) = decode(&anchors[i], d);
+        if let Some((w, h)) = canvas_size {
+            x1 = x1.clamp(0.0, w);
+            y1 = y1.clamp(0.0, h);
+            x2 = x2.clamp(0.0, w);
+            y2 = y2.clamp(0.0, h);
+        }
+        if (x2 - x1) < min_size || (y2 - y1) < min_size {
+            continue;
+        }
+        boxes.push(RpnBox {
+            x1,
+            y1,
+            x2,
+            y2,
+            score,
+        });
+    }
 
     boxes.sort_by(|a, b| b.score.total_cmp(&a.score));
+    boxes.truncate(pre_topk);
     let mut keep: Vec<RpnBox> = Vec::new();
     let mut suppressed = vec![false; boxes.len()];
     for i in 0..boxes.len() {
@@ -128,18 +170,28 @@ pub fn proposals(
             continue;
         }
         keep.push(boxes[i]);
-        for j in i + 1..boxes.len() {
-            if !suppressed[j] && iou(&boxes[i], &boxes[j]) > 0.5 {
-                suppressed[j] = true;
-            }
-        }
         if keep.len() >= post_topk {
             break;
         }
+        for j in i + 1..boxes.len() {
+            if suppressed[j] {
+                continue;
+            }
+            let similarity = if nms_ciou {
+                ciou(&boxes[i], &boxes[j])
+            } else {
+                iou(&boxes[i], &boxes[j])
+            };
+            if similarity > nms_thr {
+                suppressed[j] = true;
+            }
+        }
     }
-    merge_overlapping(keep, 0.3)
+    match merge_iom_thr {
+        Some(thr) => merge_overlapping(keep, thr),
+        None => keep,
+    }
 }
-
 
 fn area(b: &RpnBox) -> f32 {
     (b.x2 - b.x1).max(0.0) * (b.y2 - b.y1).max(0.0)
@@ -155,6 +207,29 @@ fn iom(a: &RpnBox, b: &RpnBox) -> f32 {
     } else {
         inter / denom
     }
+}
+
+fn center(a: &RpnBox) -> (f32, f32) {
+    ((a.x1 + a.x2) * 0.5, (a.y1 + a.y2) * 0.5)
+}
+
+/// CIoU（论文式 3-12~3-15），值域 [-1, 1]，越大重叠越好。
+pub fn ciou(a: &RpnBox, b: &RpnBox) -> f32 {
+    let iou_v = iou(a, b);
+    let cw = (a.x2.max(b.x2) - a.x1.min(b.x1)).max(0.0);
+    let ch = (a.y2.max(b.y2) - a.y1.min(b.y1)).max(0.0);
+    let c_diag2 = cw * cw + ch * ch;
+    let (acx, acy) = center(a);
+    let (bcx, bcy) = center(b);
+    let rho2 = (acx - bcx).powi(2) + (acy - bcy).powi(2);
+    let aw = (a.x2 - a.x1).max(1e-7);
+    let ah = (a.y2 - a.y1).max(1e-7);
+    let bw = (b.x2 - b.x1).max(1e-7);
+    let bh = (b.y2 - b.y1).max(1e-7);
+    let pi2 = std::f32::consts::PI * std::f32::consts::PI;
+    let v = (4.0 / pi2) * ((aw / ah).atan() - (bw / bh).atan()).powi(2);
+    let alpha = v / (1.0 - iou_v + v).max(1e-7);
+    iou_v - rho2 / c_diag2.max(1e-7) - alpha * v
 }
 
 /// 把互相重叠（IoM > thr）的候选框合并为包围框（保留最高分）。
@@ -199,7 +274,13 @@ pub fn merge_overlapping(boxes: Vec<RpnBox>, iom_thr: f32) -> Vec<RpnBox> {
     }
     let mut out: Vec<RpnBox> = groups
         .into_iter()
-        .map(|(x1, y1, x2, y2, score, _)| RpnBox { x1, y1, x2, y2, score })
+        .map(|(x1, y1, x2, y2, score, _)| RpnBox {
+            x1,
+            y1,
+            x2,
+            y2,
+            score,
+        })
         .collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out
@@ -239,9 +320,27 @@ mod tests {
     #[test]
     fn merge_overlapping_merges_same_strip() {
         let boxes = vec![
-            RpnBox { x1: 10.0, y1: 100.0, x2: 300.0, y2: 140.0, score: 0.9 },
-            RpnBox { x1: 60.0, y1: 100.0, x2: 340.0, y2: 140.0, score: 0.8 },
-            RpnBox { x1: 400.0, y1: 100.0, x2: 700.0, y2: 140.0, score: 0.7 },
+            RpnBox {
+                x1: 10.0,
+                y1: 100.0,
+                x2: 300.0,
+                y2: 140.0,
+                score: 0.9,
+            },
+            RpnBox {
+                x1: 60.0,
+                y1: 100.0,
+                x2: 340.0,
+                y2: 140.0,
+                score: 0.8,
+            },
+            RpnBox {
+                x1: 400.0,
+                y1: 100.0,
+                x2: 700.0,
+                y2: 140.0,
+                score: 0.7,
+            },
         ];
         let merged = merge_overlapping(boxes, 0.5);
         assert_eq!(merged.len(), 2, "{merged:?}");
@@ -276,5 +375,45 @@ mod tests {
         let out = proposals(&anchors, &reg, &cls, 0.5, 10, 10, 1.0);
         assert_eq!(out.len(), 2, "overlap should be suppressed: {out:?}");
         assert!(out[0].score > out[1].score);
+    }
+
+    #[test]
+    fn ciou_nms_without_merge_keeps_far_box() {
+        let anchors = vec![
+            Anchor {
+                cx: 100.0,
+                cy: 100.0,
+                w: 40.0,
+                h: 20.0,
+            },
+            Anchor {
+                cx: 100.0,
+                cy: 100.0,
+                w: 40.0,
+                h: 20.0,
+            },
+            Anchor {
+                cx: 400.0,
+                cy: 100.0,
+                w: 40.0,
+                h: 20.0,
+            },
+        ];
+        let reg = vec![0.0; 12];
+        let cls = vec![4.0, 3.0, 1.0];
+        let out = proposals_with_options(
+            &anchors,
+            &reg,
+            &cls,
+            0.5,
+            10,
+            10,
+            1.0,
+            true,
+            0.5,
+            None,
+            Some((640.0, 640.0)),
+        );
+        assert_eq!(out.len(), 2, "unexpected boxes: {out:?}");
     }
 }

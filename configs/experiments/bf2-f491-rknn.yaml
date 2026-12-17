@@ -1,0 +1,51 @@
+# BF2-F491 RK3588 NPU 配置（Rust glue-agent / glue-cli + RKNN，推荐 FP16）
+# FP16 模型在验证集与 CPU/ONNX 精度对齐；INT8 对照见 bf2-f491-rknn-int8.yaml。
+# 转换（Linux + RKNN-Toolkit2 2.3.2）：
+#   python3 scripts/export_rknn.py \
+#     --onnx outputs/bf2_f491_rpn_320_w32_e120_seed0/onnx/rpn-static.onnx \
+#     --out outputs/bf2_f491_rpn_320_w32_e120_seed0/rknn/rpn-fp16.rknn \
+#     --dataset outputs/bf2_f491_train_calib_flat --calib-count 50 --no-quant
+
+calib:
+  enabled: false
+  mm_per_px: null
+
+quality:
+  enabled: false
+
+camera:
+  enabled: true
+  source: command
+  # 板端安装海康 MVS Linux aarch64 SDK 后使用；第一次联调可先用静态图片。
+  command: "python3 scripts/camera_mvs.py --device 0 --fps 10"
+
+locate:
+  enabled: true
+  type: rknn
+  weights: outputs/bf2_f491_rpn_320_w32_e120_seed0/rknn/rpn-fp16.rknn
+  input_size: 320
+  score_thr: 0.5
+  pre_topk: 3000
+  post_topk: 1
+  max_rois: 1
+  min_size: 8.0
+  nms_ciou: true
+  nms_thr: 0.5
+  merge_iom_thr: null
+  nms:
+    type: ciou_nms
+    thr: 0.5
+  anchors_wh: [
+    [20.0, 12.75],
+    [49.93181818181818, 52.02272727272727],
+    [36.916666666666664, 121.58333333333333],
+    [146.16666666666666, 38.166666666666664],
+    [70.1, 111.25],
+    [91.83333333333333, 128.25],
+    [109.66666666666667, 109.16666666666667],
+    [116.94565217391305, 124.6304347826087],
+    [138.48, 118.08],
+  ]
+
+reflect:
+  enabled: false

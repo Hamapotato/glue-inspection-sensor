@@ -199,14 +199,19 @@ def evaluate_rpn(
     proposal_cfg: ProposalConfig | None = None,
     device_name: str = "cpu",
 ) -> dict:
-    """在数据集上评估 RoI 定位：平均 IoU（M1 口径）与 IoU≥0.5 命中率。"""
+    """在数据集上评估 RoI 定位。
+
+    ``mean_iou`` / ``hit_rate`` 沿用 M1 口径：在候选集合中取与 GT 的最佳匹配；
+    另补充按 score 排序首框的 Top-1 指标，便于判断实际部署时的定位效果。
+    """
     from .metrics import mean_iou
 
     device = _device(device_name)
     model.to(device).eval()
     proposal_cfg = proposal_cfg or ProposalConfig.from_rpn(model.cfg)
-    preds, gts = [], []
+    preds, top1_preds, gts = [], [], []
     hits = 0
+    top1_hits = 0
     skipped = 0
     with torch.no_grad():
         for idx in range(len(dataset)):
@@ -220,12 +225,16 @@ def evaluate_rpn(
             p_boxes, _ = propose(cls_logits[0], reg[0], anchors,
                                  (image.shape[2], image.shape[3]), proposal_cfg)
             preds.append(p_boxes.cpu().numpy())
+            top1_preds.append(p_boxes[:1].cpu().numpy())
             gts.append(boxes.cpu().numpy())
             if p_boxes.numel():
                 from .metrics import best_iou
                 hits += int(best_iou(p_boxes.cpu().numpy(), boxes.cpu().numpy()) >= 0.5)
+                top1_hits += int(best_iou(p_boxes[:1].cpu().numpy(), boxes.cpu().numpy()) >= 0.5)
     return {"mean_iou": mean_iou(preds, gts) if preds else 0.0,
             "hit_rate": hits / max(1, len(preds)),
+            "top1_mean_iou": mean_iou(top1_preds, gts) if top1_preds else 0.0,
+            "top1_hit_rate": top1_hits / max(1, len(preds)),
             "n": len(preds), "skipped": skipped}
 
 

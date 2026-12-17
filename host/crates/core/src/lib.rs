@@ -110,6 +110,11 @@ pub struct LocateCfg {
     pub pre_topk: usize,
     pub post_topk: usize,
     pub min_size: f64,
+    /// 使用 CIoU-NMS（论文 3.1.4）；false 时使用标准 IoU NMS。
+    pub nms_ciou: bool,
+    pub nms_thr: f64,
+    /// 合并重叠候选框的 IoM 阈值；null 表示不合并（严格 Top-1 / 与训练口径对齐）。
+    pub merge_iom_thr: Option<f64>,
     /// K-means 先验框（w,h）；训练与推理必须一致，None 表示用默认 9 个 anchor。
     pub anchors_wh: Option<Vec<[f64; 2]>>,
 }
@@ -125,6 +130,9 @@ impl Default for LocateCfg {
             pre_topk: 1000,
             post_topk: 300,
             min_size: 8.0,
+            nms_ciou: false,
+            nms_thr: 0.5,
+            merge_iom_thr: Some(0.3),
             anchors_wh: None,
         }
     }
@@ -144,7 +152,11 @@ pub struct CameraCfg {
 
 impl Default for CameraCfg {
     fn default() -> Self {
-        Self { enabled: false, source: "command".into(), command: None }
+        Self {
+            enabled: false,
+            source: "command".into(),
+            command: None,
+        }
     }
 }
 

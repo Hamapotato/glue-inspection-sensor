@@ -18,7 +18,7 @@
 | [P4 反光检测报告](algo/reports/p4-reflect.md) | YOLOv3-5FL + SPP 结构与当前收敛情况 |
 | [P5 ONNX 与推理性能](algo/reports/p5-onnx.md) | ONNX 导出、数值对拍与 CPU 推理耗时基线 |
 | [演示权重报告](algo/reports/demo-weights.md) | 合成数据集、RPN 训练与 20/20 端到端演示 |
-| [RKNN（RK3588）](algo/reports/npu-rknn.md) | RK3588 NPU 转换/验证脚本；当前板为 QCS8550，备用 |
+| [RKNN（RK3588）](algo/reports/npu-rknn.md) | RKNN 转换/验证与 BF2-F491 板端 FP16 实测结果 |
 
 ## 硬件
 
@@ -37,7 +37,7 @@
 | [相机接入（MVS）](../host/deploy/CAMERA-MVS.md) | 海康 MVS 安装、udev、采集脚本与排障 |
 | [QCS8550 NPU](../host/deploy/NPU-QCS8550.md) | AidLite/SNPE/QNN 路线与板端探测 |
 | [AidLite/NPU 测试流程](../host/deploy/AIDLITE-TEST-PLAN.md) | 板端测试步骤、记录模板与纪律 |
-| [RKNN 前置清单](../host/deploy/RKNN-CHECKLIST.md) | RK3588 备用方案的转换与验证清单 |
+| [RKNN 前置清单](../host/deploy/RKNN-CHECKLIST.md) | RK3588 RKNN 转换、对拍与板端实测清单（BF2-F491 已验证） |
 
 ## 项目
 
@@ -47,6 +47,7 @@
 | [导师汇报摘要](project/mentor-report-summary.md) | 项目总体方案、阶段安排和汇报重点 |
 | [相机接入与 ROI 推理验证报告](project/camera-infer-verification-2026-11-22.md) | 板端相机链路、RPN 推理接入与算法耗时实测（2026-11-22） |
 | [BF2-F491 数据集检查](project/dataset-bf2-f491-audit.md) | 现场涂胶照片的规模、质量统计、标签情况与可用性评估 |
+| [BF2-F491 RK3588 部署与验证](project/bf2-f491-rk3588-deploy.md) | TL3588-EVM 接入、板端 RKNN 转换、FP16/INT8 对拍与实测结果 |
 | [Git 操作规范](project/git-workflow.md) | 分支模型、提交规范、同步/变基/推送与清理流程 |
 
 ## 数据

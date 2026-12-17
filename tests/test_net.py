@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,12 +24,16 @@ except Exception:  # pragma: no cover
 if HAS_TORCH:
     import numpy as np
 
-    from algo.data import SyntheticGlueDataset, letterbox, scale_boxes
+    from algo.data import (SyntheticGlueDataset, filter_records_by_ids, letterbox,
+                           read_coco_roi_boxes, read_coco_roi_polygons,
+                           read_split_ids, scale_boxes)
     from algo.net.common import ciou_nms_torch, giou_diou_ciou, make_anchors, nms_torch
+    from algo.models import _decode_rpn_anchors, _make_rpn_anchors
     from algo.net.rpn import (RPN, RPNConfig, ProposalConfig, anchors_from_kmeans,
                               decode_boxes, encode_boxes, propose, rpn_loss)
     from algo.net.yolo import (YOLO5FL, YOLOConfig, decode_yolo, detect, yolo_loss,
                                yolo_targets)
+    from algo.train import evaluate_rpn
 
 
 @unittest.skipUnless(HAS_TORCH, "需要 torch（可选依赖）")
@@ -93,6 +98,16 @@ class TestRPN(unittest.TestCase):
         anchors = make_anchors(4, 4, 16, (8, 16, 32), (0.5, 1.0, 2.0))
         self.assertEqual(anchors.shape, (4 * 4 * 9, 4))
 
+    def test_numpy_anchors_and_decode_match_torch(self):
+        wh = torch.tensor([[20.0, 12.5], [50.0, 50.0]], dtype=torch.float32)
+        torch_anchors = make_anchors(4, 4, 16, anchors=wh).numpy()
+        np_anchors = _make_rpn_anchors(4, 4, 16, wh.numpy())
+        self.assertTrue(np.allclose(torch_anchors, np_anchors, atol=1e-5))
+        deltas = torch.randn(32, 4)
+        torch_boxes = decode_boxes(torch.from_numpy(np_anchors), deltas).numpy()
+        np_boxes = _decode_rpn_anchors(np_anchors, deltas.numpy())
+        self.assertTrue(np.allclose(torch_boxes, np_boxes, atol=1e-4))
+
     def test_explicit_anchors(self):
         anchors = make_anchors(4, 4, 16, anchors=torch.tensor([[10.0, 20.0], [30.0, 40.0]]))
         self.assertEqual(anchors.shape, (4 * 4 * 2, 4))
@@ -114,6 +129,15 @@ class TestRPN(unittest.TestCase):
             a = model(x)[0]
             b = loaded(x)[0]
         self.assertTrue(torch.allclose(a, b, atol=1e-6))
+
+    def test_evaluate_reports_top1_and_proposal_metrics(self):
+        model = RPN(RPNConfig(width=8))
+        ds = SyntheticGlueDataset("roi", img_size=(160, 160), length=2, seed=0)
+        metrics = evaluate_rpn(model, ds)
+        self.assertIn("mean_iou", metrics)
+        self.assertIn("top1_mean_iou", metrics)
+        self.assertLessEqual(metrics["top1_mean_iou"], metrics["mean_iou"] + 1e-6)
+        self.assertLessEqual(metrics["top1_hit_rate"], metrics["hit_rate"] + 1e-6)
 
 
 @unittest.skipUnless(HAS_TORCH, "需要 torch（可选依赖）")
@@ -205,6 +229,15 @@ class TestNMS(unittest.TestCase):
         self.assertEqual(sorted(nms_torch(boxes, scores, 0.3).tolist()), [0, 2])
         self.assertEqual(sorted(ciou_nms_torch(boxes, scores, 0.3).tolist()), [0, 2])
 
+    def test_nms_max_keep_preserves_prefix(self):
+        boxes = torch.tensor([[0.0, 0, 10, 10], [1, 1, 11, 11],
+                              [50, 50, 60, 60], [80, 80, 90, 90]])
+        scores = torch.tensor([0.9, 0.8, 0.7, 0.6])
+        for fn in (nms_torch, ciou_nms_torch):
+            full = fn(boxes, scores, 0.3).tolist()
+            prefix = fn(boxes, scores, 0.3, max_keep=2).tolist()
+            self.assertEqual(prefix, full[:2])
+
     def test_similarity_modes(self):
         a = torch.tensor([[0.0, 0, 10, 10]])
         b = torch.tensor([[5.0, 5, 15, 15]])
@@ -245,6 +278,37 @@ class TestData(unittest.TestCase):
         self.assertEqual(item["boxes"].shape[1], 4)
         ds_ref = SyntheticGlueDataset("reflection", img_size=(160, 160), length=7, seed=0)
         self.assertEqual(sum(1 for i in range(7) if ds_ref[i]["boxes"].shape[0] > 0), 3)
+
+    def test_read_coco_roi_boxes_with_bom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ann.json"
+            path.write_text(
+                json.dumps([{"bbox": [10.0, 20.0, 30.0, 40.0]}]),
+                encoding="utf-8-sig",
+            )
+            boxes = read_coco_roi_boxes(path)
+        self.assertEqual(boxes.shape, (1, 4))
+        self.assertTrue(np.allclose(boxes[0], [10.0, 20.0, 40.0, 60.0]))
+
+    def test_read_coco_roi_polygons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ann.json"
+            path.write_text(
+                json.dumps([{"segmentation": [[0, 0, 10, 0, 10, 10, 0, 10]]}]),
+                encoding="utf-8-sig",
+            )
+            polygons = read_coco_roi_polygons(path)
+        self.assertEqual(len(polygons), 1)
+        self.assertEqual(polygons[0].size, 8)
+
+    def test_read_split_and_filter_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            split = Path(tmp) / "train.txt"
+            split.write_text("a\nb\n", encoding="utf-8-sig")
+            ids = read_split_ids(split)
+        records = [{"image_id": "a"}, {"image_id": "c"}, {"image_id": "b"}]
+        filtered = filter_records_by_ids(records, ids)
+        self.assertEqual([row["image_id"] for row in filtered], ["a", "b"])
 
 
 @unittest.skipUnless(HAS_TORCH, "需要 torch（可选依赖）")

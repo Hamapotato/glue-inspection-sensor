@@ -1,14 +1,15 @@
-"""ONNX → RKNN 转换（RK3588 NPU），需在 x86_64 Linux 上运行 rknn-toolkit2。
+"""ONNX → RKNN 转换（RK3588 NPU），需运行 rknn-toolkit2。
 
-RKNN-Toolkit2 官方只提供 x86_64 Linux 的转换工具（板端 aarch64 只能跑 rknn-toolkit-lite2 做推理），
-因此本脚本不期望在 Windows / RK3588 板端直接运行。转换完成后把 .rknn 拷到板端。
+常规转换环境是 x86_64 Linux；Tronlong TL3588-EVM 资料包的 Demo.zip 内也带
+rknn-toolkit2 2.3.2 的 aarch64 wheel，可在板端 Python 3.10 venv 中直接转换。
+转换完成后把 .rknn 拷到板端（若在板端直接转换则无需拷贝）。
 
 流程：
 1) 从样例图生成 320×320 letterbox 校准图（uint8，114 填充，与训练/推理预处理一致）；
 2) 生成 dataset.txt 校准列表；
 3) rknn.config(mean=0, std=255) → load_onnx → build(do_quantization) → export_rknn。
 
-用法（x86_64 Ubuntu，已 pip install rknn-toolkit2）：
+用法（已安装 rknn-toolkit2 的 Linux 环境）：
   python3 scripts/export_rknn.py --onnx outputs/demo/onnx/rpn.onnx --out outputs/demo/rknn/rpn.rknn
 
 板端验证：
@@ -57,7 +58,7 @@ def build_calib(images: list[Path], out_dir: Path, size: int, limit: int) -> Pat
         if not ok:
             raise RuntimeError(f"编码失败：{dst}")
         buf.tofile(str(dst))
-        lines.append(str(dst))
+        lines.append(str(dst.resolve()))
     list_path = out_dir / "dataset.txt"
     list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"校准集：{len(lines)} 张 -> {list_path}")
@@ -65,8 +66,14 @@ def build_calib(images: list[Path], out_dir: Path, size: int, limit: int) -> Pat
 
 
 def collect_images(dataset_dir: Path, samples_dir: Path) -> list[Path]:
+    if dataset_dir.is_file():
+        return [dataset_dir]
     if dataset_dir.is_dir():
-        imgs = sorted(dataset_dir.glob("*.png"))
+        exts = {".png", ".jpg", ".jpeg", ".bmp"}
+        imgs = sorted(
+            path for path in dataset_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in exts
+        )
         if imgs:
             return imgs
     if samples_dir.is_dir():
@@ -83,6 +90,12 @@ def main() -> int:
     ap.add_argument("--calib-count", type=int, default=50)
     ap.add_argument("--size", type=int, default=320)
     ap.add_argument("--target", default="rk3588")
+    ap.add_argument("--quantized-dtype", default="w8a8", help="量化类型，如 w8a8 / w8a16")
+    ap.add_argument(
+        "--quantized-algorithm",
+        default="normal",
+        help="量化算法：normal / mmse / kl_divergence / gdq",
+    )
     ap.add_argument("--no-quant", action="store_true", help="不量化（仅结构转换，便于排查）")
     args = ap.parse_args()
 
@@ -95,9 +108,9 @@ def main() -> int:
 
     # 前置检查：RKNN 转换要求静态输入；动态 batch 的 ONNX 会直接失败
     try:
-        import onnx  # type: ignore
+        import onnx as onnx_lib  # type: ignore
 
-        model = onnx.load(str(onnx))
+        model = onnx_lib.load(str(onnx))
         dims = model.graph.input[0].type.tensor_type.shape.dim
         shape = [d.dim_value for d in dims]
         ops = sorted({n.op_type for n in model.graph.node})
@@ -111,18 +124,18 @@ def main() -> int:
 
     images = collect_images(Path(args.dataset), Path(args.samples))
     if not images:
-        print("[ERROR] 没有校准图片：请先运行 scripts/make_demo_dataset.py 生成数据集", file=sys.stderr)
+        print("[ERROR] 没有校准图片：请指定 --dataset 或先生成演示数据", file=sys.stderr)
         return 2
 
     try:
         from rknn.api import RKNN  # type: ignore
     except ImportError:
-        print("[ERROR] 未安装 rknn-toolkit2（转换需要 x86_64 Linux）：", file=sys.stderr)
-        print("        pip install rknn-toolkit2   # 版本需与板端 librknnrt.so 匹配", file=sys.stderr)
-        print("        板端（aarch64）只能装 rknn-toolkit-lite2 做推理，不能转换。", file=sys.stderr)
+        print("[ERROR] 未安装 rknn-toolkit2：", file=sys.stderr)
+        print("        常规模拟/转换环境：x86_64 Linux pip install rknn-toolkit2", file=sys.stderr)
+        print("        TL3588-EVM 资料包 Demo.zip 亦含 aarch64 2.3.2 wheel，可在板端安装。", file=sys.stderr)
         return 2
 
-    calib_list = build_calib(images, ROOT / "outputs" / "demo" / "rknn" / "calib", args.size, args.calib_count)
+    calib_list = build_calib(images, out.parent / "calib", args.size, args.calib_count)
 
     print(f"== 加载 ONNX: {onnx}")
     rknn = RKNN(verbose=True)
@@ -131,7 +144,8 @@ def main() -> int:
         std_values=[[255.0]],
         target_platform=args.target,
         optimization_level=3,
-        quantized_algorithm="normal",
+        quantized_dtype=args.quantized_dtype,
+        quantized_algorithm=args.quantized_algorithm,
     )
     ret = rknn.load_onnx(model=str(onnx))
     if ret != 0:

@@ -100,9 +100,15 @@ def main() -> int:
 
     wh = json.loads(anchors_path.read_text(encoding="utf-8"))
     anchors = anchors_for(args.size, 16, wh)
-    images = sorted(Path(args.samples).glob("*.png"))[: args.limit]
+    samples_dir = Path(args.samples)
+    exts = {".png", ".jpg", ".jpeg", ".bmp"}
+    images = sorted(
+        path
+        for path in samples_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in exts
+    )[: args.limit]
     if not images:
-        print(f"[ERROR] {args.samples} 下没有 png", file=sys.stderr)
+        print(f"[ERROR] {args.samples} 下没有可用图片", file=sys.stderr)
         return 2
 
     try:

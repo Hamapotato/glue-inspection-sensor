@@ -30,6 +30,55 @@ def read_manifest(path: str | Path) -> list[dict]:
         return [dict(row) for row in csv.DictReader(f)]
 
 
+def read_split_ids(path: str | Path) -> set[str]:
+    """读取 split 文件（每行一个 image_id）。"""
+    text = Path(path).read_text(encoding="utf-8-sig")
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def filter_records_by_ids(records: Sequence[dict], image_ids: set[str]) -> list[dict]:
+    """按 image_id 集合过滤 manifest 记录，保持原顺序。"""
+    return [row for row in records if str(row.get("image_id", "")) in image_ids]
+
+
+def read_coco_roi_boxes(path: str | Path) -> np.ndarray:
+    """读取 COCO 风格逐图 JSON，返回 (N,4) 的 xyxy 框。
+
+    支持带 UTF-8 BOM 的 JSON；输入 bbox 为 COCO 的 ``[x,y,w,h]``。
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(data, list):
+        raise ValueError(f"逐图标注应为数组：{path}")
+    boxes: list[list[float]] = []
+    for item in data:
+        bbox = item.get("bbox")
+        if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+            raise ValueError(f"bbox 格式错误：{path}")
+        x, y, w, h = (float(v) for v in bbox)
+        if w <= 0 or h <= 0:
+            raise ValueError(f"bbox 宽高必须为正：{path}")
+        boxes.append([x, y, x + w, y + h])
+    return np.asarray(boxes, dtype=np.float32).reshape(-1, 4)
+
+
+def read_coco_roi_polygons(path: str | Path) -> list[np.ndarray]:
+    """读取 COCO 风格逐图 JSON 的分割多边形，返回扁平坐标数组列表。"""
+    data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(data, list):
+        raise ValueError(f"逐图标注应为数组：{path}")
+    polygons: list[np.ndarray] = []
+    for item in data:
+        segmentation = item.get("segmentation", [])
+        if not isinstance(segmentation, list):
+            raise ValueError(f"segmentation 格式错误：{path}")
+        for polygon in segmentation:
+            arr = np.asarray(polygon, dtype=np.float32).reshape(-1)
+            if arr.size < 6 or arr.size % 2 != 0:
+                raise ValueError(f"多边形至少需要 3 个点：{path}")
+            polygons.append(arr)
+    return polygons
+
+
 def load_boxes(path: str | Path) -> np.ndarray:
     """读取标注 JSON：``{"boxes": [[x1,y1,x2,y2], ...]}``。"""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -86,11 +135,13 @@ class GlueDataset(Dataset):
         image_root: str | Path,
         label_dir: str | Path,
         img_size: tuple[int, int] = (320, 320),
+        require_labels: bool = False,
     ):
         self.records = list(records)
         self.image_root = Path(image_root)
         self.label_dir = Path(label_dir)
         self.img_size = img_size
+        self.require_labels = require_labels
 
     def __len__(self) -> int:
         return len(self.records)
@@ -105,7 +156,12 @@ class GlueDataset(Dataset):
         if image is None:
             raise FileNotFoundError(f"读不到图像：{image_path}")
         label_path = self.label_dir / f"{image_id}.json"
-        boxes = load_boxes(label_path) if label_path.exists() else np.zeros((0, 4), np.float32)
+        if label_path.exists():
+            boxes = load_boxes(label_path)
+        elif self.require_labels:
+            raise FileNotFoundError(f"读不到标注：{label_path}")
+        else:
+            boxes = np.zeros((0, 4), np.float32)
 
         canvas, scale, pad = letterbox(image, self.img_size)
         boxes = scale_boxes(boxes, scale, pad) if boxes.size else boxes

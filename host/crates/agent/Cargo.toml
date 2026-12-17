@@ -23,3 +23,4 @@ image = { workspace = true }
 aidlite = ["glue-infer/aidlite"]
 default = []
 infer = ["dep:glue-infer"]
+rknn = ["infer", "glue-infer/rknn"]

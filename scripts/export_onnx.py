@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -69,6 +70,11 @@ def export_rpn(out_dir: Path, weights: Path | None, img: int = 320, static: bool
             dynamic_axes=None if static else {"image": {0: "batch"}, "cls": {0: "batch"}, "reg": {0: "batch"}},
             opset_version=17,
             do_constant_folding=True,
+        )
+    if model.cfg.anchors:
+        (out_dir / "anchors.json").write_text(
+            json.dumps(model.cfg.anchors, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
         )
     return {"model": model, "wrapper": wrapper, "dummy": dummy, "path": onnx_path, "names": ["cls", "reg"]}
 

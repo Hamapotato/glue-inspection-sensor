@@ -15,12 +15,12 @@ use anyhow::{bail, Context, Result};
 use glue_core::{BBox, Config, ObjectDetector};
 use tract_onnx::prelude::*;
 
-pub mod rpn;
-pub mod yolo;
-#[cfg(feature = "rknn")]
-pub mod rknn;
 #[cfg(feature = "aidlite")]
 pub mod aidlite;
+#[cfg(feature = "rknn")]
+pub mod rknn;
+pub mod rpn;
+pub mod yolo;
 
 /// 运行器：输入 f32（行优先、1×1×h×w），返回各输出张量（形状, 数据）。
 pub type Runner =
@@ -136,8 +136,12 @@ pub struct RpnDetector {
     pub pre_topk: usize,
     pub post_topk: usize,
     pub min_size: f32,
+    pub nms_ciou: bool,
+    pub nms_thr: f32,
+    pub merge_iom_thr: Option<f32>,
     /// K-means 先验框（w,h），None 用默认 9 个 anchor；必须与训练一致
     pub anchors_wh: Option<Vec<(f32, f32)>>,
+    anchors: Vec<rpn::Anchor>,
 }
 
 impl ObjectDetector for RpnDetector {
@@ -149,23 +153,25 @@ impl ObjectDetector for RpnDetector {
         }
         let (cls_shape, cls) = &outputs[0];
         let (_reg_shape, reg) = &outputs[1];
-        let f = self.size / 16;
-        let n = f * f * 9;
-        if cls.len() != n || reg.len() != n * 4 {
-            bail!("RPN 输出形状与 feat {f}x{f}×9 不匹配（cls={cls_shape:?}）");
+        let n = self.anchors.len();
+        if cls.len() != n || reg.len() < n * 4 {
+            bail!(
+                "RPN 输出形状与 anchors 数 {n} 不匹配（cls={cls_shape:?}, reg_len={}）",
+                reg.len()
+            );
         }
-        let anchors = match &self.anchors_wh {
-            Some(wh) => rpn::anchors_with_wh(f, f, 16, wh),
-            None => rpn::anchors(f, f, 16, 9),
-        };
-        let boxes = rpn::proposals(
-            &anchors,
+        let boxes = rpn::proposals_with_options(
+            &self.anchors,
             reg,
             cls,
             self.score_thr,
             self.pre_topk,
             self.post_topk,
             self.min_size,
+            self.nms_ciou,
+            self.nms_thr,
+            self.merge_iom_thr,
+            Some((self.size as f32, self.size as f32)),
         );
         Ok(boxes
             .iter()
@@ -223,7 +229,10 @@ impl ObjectDetector for YoloDetector {
 }
 
 /// 按配置构建检测器：权重缺失/类型不符时返回错误（由调用方决定是否降级并记录）。
-pub type Detectors = (Option<Box<dyn ObjectDetector>>, Option<Box<dyn ObjectDetector>>);
+pub type Detectors = (
+    Option<Box<dyn ObjectDetector>>,
+    Option<Box<dyn ObjectDetector>>,
+);
 
 /// 按配置构建检测器：权重缺失/类型不符时返回错误（由调用方决定是否降级并记录）。
 pub fn detectors_from_config(cfg: &Config) -> Result<Detectors> {
@@ -268,6 +277,9 @@ pub fn detectors_from_config(cfg: &Config) -> Result<Detectors> {
                     cfg.locate.pre_topk,
                     cfg.locate.post_topk,
                     cfg.locate.min_size as f32,
+                    cfg.locate.nms_ciou,
+                    cfg.locate.nms_thr as f32,
+                    cfg.locate.merge_iom_thr.map(|v| v as f32),
                     cfg.locate
                         .anchors_wh
                         .as_ref()
@@ -279,22 +291,32 @@ pub fn detectors_from_config(cfg: &Config) -> Result<Detectors> {
         } else if cfg.locate.kind != "rpn" {
             bail!("locate.type={} 暂只支持 rpn/rknn", cfg.locate.kind);
         } else {
-        if !Path::new(path).exists() {
-            bail!("RPN 权重不存在：{path}");
-        }
-        locate = Some(Box::new(RpnDetector {
-            model: PathBuf::from(path),
-            size: cfg.locate.input_size,
-            score_thr: cfg.locate.score_thr as f32,
-            pre_topk: cfg.locate.pre_topk,
-            post_topk: cfg.locate.post_topk,
-            min_size: cfg.locate.min_size as f32,
-            anchors_wh: cfg
+            if !Path::new(path).exists() {
+                bail!("RPN 权重不存在：{path}");
+            }
+            let anchors_wh: Option<Vec<(f32, f32)>> = cfg
                 .locate
                 .anchors_wh
                 .as_ref()
-                .map(|v| v.iter().map(|p| (p[0] as f32, p[1] as f32)).collect()),
-        }));
+                .map(|v| v.iter().map(|p| (p[0] as f32, p[1] as f32)).collect());
+            let feat = cfg.locate.input_size / 16;
+            let anchors = match &anchors_wh {
+                Some(wh) => rpn::anchors_with_wh(feat, feat, 16, wh),
+                None => rpn::anchors(feat, feat, 16, 9),
+            };
+            locate = Some(Box::new(RpnDetector {
+                model: PathBuf::from(path),
+                size: cfg.locate.input_size,
+                score_thr: cfg.locate.score_thr as f32,
+                pre_topk: cfg.locate.pre_topk,
+                post_topk: cfg.locate.post_topk,
+                min_size: cfg.locate.min_size as f32,
+                nms_ciou: cfg.locate.nms_ciou,
+                nms_thr: cfg.locate.nms_thr as f32,
+                merge_iom_thr: cfg.locate.merge_iom_thr.map(|v| v as f32),
+                anchors_wh,
+                anchors,
+            }));
         }
     }
     let mut reflect: Option<Box<dyn ObjectDetector>> = None;

@@ -22,3 +22,4 @@ serde_json = { workspace = true }
 
 [features]
 aidlite = ["glue-infer/aidlite"]
+rknn = ["glue-infer/rknn"]

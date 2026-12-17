@@ -53,7 +53,7 @@
 | 算法 | U-Net 分割 + PatchCore | 传统量测 + RPN 定位 + YOLO 反光 |
 | 定位 | 模板匹配 | RPN（论文 3.1） |
 | 输出 | 界面 + 记录 | 界面 + 记录 + **报警 IO / 现场总线** |
-| 部署 | Windows x64 | Windows x64（首版）+ aarch64 Ubuntu（QCS8550 验证板）；**RK3588（目标）** |
+| 部署 | Windows x64 | Windows x64（首版）+ aarch64 Ubuntu（QCS8550 与 TL3588-EVM 均已验证） |
 | 语言 | C# | **C++（训练，libtorch）**、Rust（部署与量测）、Python（可选对照/工具） |
 
 ---
@@ -317,7 +317,7 @@ WAL 模式；批量事务（每 50 条或 200 ms 提交）；统计用索引 `(t
 | ⑧ 显示/存储（异步） | app/store | 2 | — |
 | **合计** | | **≈ 29** | Python 版 ~340 ms（待优化） |
 
-二阶段目标：先做到"单帧 < 100 ms"（CPU 无 NPU），再冲 33 ms。
+二阶段目标：先做到"单帧 < 100 ms"（CPU 无 NPU），再冲 33 ms。2026-12-18 实测：TL3588-EVM FP16 RKNN 完整链路 p50 `26.00 ms` / p95 `33.39 ms`（25 张验证集、250 帧），已进入 30 fps 区间；相机接入后仍需复测。
 
 ---
 
@@ -522,10 +522,10 @@ Running →(相机断线)→ Degraded →(重连成功)→ Running
 | M1 内核 | core/vision/pipeline/cli + 单测 | `cargo test` 全绿；CLI 出 JSON |
 | M2 双实现对照 | Python/Rust 同图比对 | 宽度差 ≤ 1 px、判定一致 |
 | M2.5 训练迁移 | C++/libtorch 训练工程（RPN + YOLO）、与 Python 单 batch 数值对照 | 误差 ≤ 1e-5；同数据同超参可收敛 |
-| M3 推理 | `glue-infer` 已接入 pipeline（ONNX/tract、AidLite、RKNN 三种后端，配置开关） | 数值对拍 <1e-6；演示权重端到端 20/20；板端 RPN 定位 p50 23.81 ms；AidLite 静态 ONNX invoke 约 12.96 ms；QCS8550 NPU 可行性已用官方模型验证（2.27 ms） |
+| M3 推理 | `glue-infer` 已接入 pipeline（ONNX/tract、AidLite、RKNN 三种后端，配置开关） | 数值对拍 <1e-6；演示权重端到端 20/20；板端 RPN 定位 p50 23.81 ms；AidLite 静态 ONNX invoke 约 12.96 ms；QCS8550 NPU 可行性已用官方模型验证（2.27 ms）；TL3588-EVM RKNN FP16 RPN locate p50 6.55 ms，完整链路 p50 26.00 ms（37.5 fps） |
 | M4 相机 | `glue-camera` 命令后端 + MVS 脚本（单路）；GUI 相机页；三路/触发/8 h 未做 | 单路 1440×1080 连续采集可运行；长时间稳定性待测 |
 | M5 界面 | `glue-app`（5 页面 + 叠加渲染 + SQLite 历史/统计） | ✅ 文件回放闭环可演示（相机版待接） |
-| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；aarch64 Ubuntu（QCS8550）跑通；RK3588 待验证 |
+| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；aarch64 Ubuntu（QCS8550）跑通；TL3588-EVM（RK3588）静态图/RPN RKNN 验证通过，相机待接入 |
 
 ---
 

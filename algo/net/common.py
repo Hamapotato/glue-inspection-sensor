@@ -190,15 +190,28 @@ def giou_diou_ciou(
     return iou - (rho2 / c_diag2.clamp(min=eps) + alpha * v)
 
 
-def nms_torch(boxes: torch.Tensor, scores: torch.Tensor, thr: float = 0.5) -> torch.Tensor:
-    """标准 NMS，返回保留索引。"""
+def nms_torch(
+    boxes: torch.Tensor,
+    scores: torch.Tensor,
+    thr: float = 0.5,
+    max_keep: int | None = None,
+) -> torch.Tensor:
+    """标准 NMS，返回保留索引；``max_keep`` 用于提前停止且不改变前 K 个结果。"""
     if boxes.numel() == 0:
         return torch.empty((0,), dtype=torch.long, device=boxes.device)
+    if boxes.device.type == "cpu":
+        from ..geometry import nms as np_nms
+
+        keep_np = np_nms(boxes.detach().cpu().numpy(), scores.detach().cpu().numpy(),
+                         thr, max_keep=max_keep)
+        return torch.from_numpy(keep_np).to(dtype=torch.long)
     order = scores.argsort(descending=True)
     keep: list[int] = []
     while order.numel() > 0:
         i = int(order[0])
         keep.append(i)
+        if max_keep is not None and len(keep) >= max_keep:
+            break
         if order.numel() == 1:
             break
         ious = box_iou(boxes[i].unsqueeze(0), boxes[order[1:]]).squeeze(0)
@@ -206,15 +219,28 @@ def nms_torch(boxes: torch.Tensor, scores: torch.Tensor, thr: float = 0.5) -> to
     return torch.tensor(keep, dtype=torch.long, device=boxes.device)
 
 
-def ciou_nms_torch(boxes: torch.Tensor, scores: torch.Tensor, thr: float = 0.5) -> torch.Tensor:
+def ciou_nms_torch(
+    boxes: torch.Tensor,
+    scores: torch.Tensor,
+    thr: float = 0.5,
+    max_keep: int | None = None,
+) -> torch.Tensor:
     """CIoU-NMS（论文 3.1.4）：用 CIoU 代替 IoU 做抑制判断。"""
     if boxes.numel() == 0:
         return torch.empty((0,), dtype=torch.long, device=boxes.device)
+    if boxes.device.type == "cpu":
+        from ..geometry import ciou_nms as np_ciou_nms
+
+        keep_np = np_ciou_nms(boxes.detach().cpu().numpy(), scores.detach().cpu().numpy(),
+                              thr, max_keep=max_keep)
+        return torch.from_numpy(keep_np).to(dtype=torch.long)
     order = scores.argsort(descending=True)
     keep: list[int] = []
     while order.numel() > 0:
         i = int(order[0])
         keep.append(i)
+        if max_keep is not None and len(keep) >= max_keep:
+            break
         if order.numel() == 1:
             break
         c = giou_diou_ciou(boxes[i].unsqueeze(0).expand(order.numel() - 1, 4), boxes[order[1:]], mode="ciou")

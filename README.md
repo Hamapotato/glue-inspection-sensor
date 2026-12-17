@@ -4,7 +4,7 @@
 
 本项目以学位论文《基于机器视觉的车身涂胶在线检测系统研究》为技术起点，从三相机圆形视觉传感器复现逐步演进到基于 RK3588 的边缘计算产品。
 
-> 当前板端验证平台：AidLux / Qualcomm QCS8550（广翼智联 FV04）；RK3588 为目标产品平台。
+> 当前板端验证平台：AidLux / Qualcomm QCS8550（广翼智联 FV04）；TL3588-EVM（RK3588）已完成 BF2-F491 RPN FP16 RKNN 静态图部署与实测。
 
 GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-inspection-sensor)
 
@@ -18,6 +18,7 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 完成首台 `MV-CB016-10UM-S` 相机与 MVS 环境准备
 - [x] 完成相机采集（MVS）与 RPN 推理（CPU/ONNX）接入软件
 - [x] 完成板端相机链路、推理链路与分阶段耗时实测（QCS8550）
+- [x] 完成 BF2-F491 RPN 真实标注验证与 TL3588-EVM FP16 RKNN 静态图部署
 - [ ] 完成机械结构设计
 - [ ] 完成主控板和 LED 灯板原理图、PCB
 - [ ] 完成单相机标定、固定工位和真实尺寸验证
@@ -70,6 +71,7 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [算法复现方案](docs/algo/plan.md)｜[P0 指标与数据规范](docs/algo/p0-spec.md)｜[接口契约](docs/algo/interfaces.md)｜[任务清单](docs/algo/tasks.md)
 - [上位机软件架构（Rust）](docs/host-software-architecture.md)
 - [RK3588 部署调研（相机链路到算法落地）](docs/rk3588-deployment-research.md)
+- [BF2-F491 RK3588 部署与实测](docs/project/bf2-f491-rk3588-deploy.md)
 - [复现 BOM 与硬件设计说明](docs/hardware/reproduction-bom.md)
 - [首台相机采购清单](docs/hardware/first-procurement-list.md)
 - [海康 USB 相机与镜头选型对比](docs/hardware/hikrobot-usb-camera-comparison.md)

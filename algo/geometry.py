@@ -144,8 +144,13 @@ def decode_boxes(anchors: np.ndarray, deltas: np.ndarray) -> np.ndarray:
 # NMS
 # --------------------------------------------------------------------------- #
 
-def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.5) -> np.ndarray:
-    """标准 NMS，返回保留索引（按分数降序）。"""
+def nms(
+    boxes: np.ndarray,
+    scores: np.ndarray,
+    iou_thr: float = 0.5,
+    max_keep: int | None = None,
+) -> np.ndarray:
+    """标准 NMS，返回保留索引（按分数降序）；``max_keep`` 仅提前停止。"""
     if len(boxes) == 0:
         return np.empty((0,), dtype=np.int64)
     order = np.argsort(-np.asarray(scores))
@@ -153,6 +158,8 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.5) -> np.ndarr
     while order.size > 0:
         i = int(order[0])
         keep.append(i)
+        if max_keep is not None and len(keep) >= max_keep:
+            break
         if order.size == 1:
             break
         iou = bbox_iou(boxes[i], boxes[order[1:]])
@@ -160,7 +167,12 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float = 0.5) -> np.ndarr
     return np.asarray(keep, dtype=np.int64)
 
 
-def ciou_nms(boxes: np.ndarray, scores: np.ndarray, thr: float = 0.5) -> np.ndarray:
+def ciou_nms(
+    boxes: np.ndarray,
+    scores: np.ndarray,
+    thr: float = 0.5,
+    max_keep: int | None = None,
+) -> np.ndarray:
     """CIoU-NMS（论文 3.1.4）：用 CIoU 代替 IoU 做抑制判断。
 
     注意 CIoU 取值范围 [-1, 1]，重叠度高时接近 1；阈值语义与标准 NMS 相同。
@@ -172,6 +184,8 @@ def ciou_nms(boxes: np.ndarray, scores: np.ndarray, thr: float = 0.5) -> np.ndar
     while order.size > 0:
         i = int(order[0])
         keep.append(i)
+        if max_keep is not None and len(keep) >= max_keep:
+            break
         if order.size == 1:
             break
         c = bbox_ciou(boxes[i], boxes[order[1:]])

@@ -87,7 +87,7 @@ cd /opt/glue     # 或仓库根目录
 | --- | --- | --- |
 | CPU（ONNX / tract） | `configs/experiments/camera-rpn.yaml` | 板端原生 `cargo build --release -p glue-agent --features infer`；GUI 默认已编入 |
 | NPU（QCS8550/AidLite） | `configs/experiments/camera-aidlite.yaml` | `--features aidlite` 构建；AidLite 走 CPU/GPU，QNN NPU 需 `.ctx.bin`，见 [NPU-QCS8550.md](NPU-QCS8550.md) |
-| NPU（RK3588/RKNN，备用） | `configs/experiments/camera-rknn.yaml` | 先转换出 `.rknn`，再 `--features rknn` 构建，见 [RKNN-CHECKLIST.md](RKNN-CHECKLIST.md) |
+| NPU（RK3588/RKNN） | `configs/experiments/bf2-f491-rknn.yaml` | BF2-F491 FP16 RKNN 已在 TL3588-EVM 静态图验证；相机接入后使用 `--features rknn` 构建并复测，见 [RKNN-CHECKLIST.md](RKNN-CHECKLIST.md) 与 [BF2-F491 部署](../../docs/project/bf2-f491-rk3588-deploy.md) |
 
 ```bash
 # CPU 推理 + 相机
@@ -98,7 +98,7 @@ cd /opt/glue
 
 前提：`outputs/demo/onnx/rpn.onnx` 与 `anchors_wh` 放在板端可访问路径（配置里的路径相对运行目录）。
 
-> 注意：当前仓库的演示权重是**合成数据**训练的，真实相机图像分布不同，定位效果需要真实数据重新训练/微调后再评估；没有真实数据前，不要把演示权重的检测结果当成现场精度。
+> 注意：默认相机演示权重仍是**合成数据**训练的；BF2-F491 RPN 已在离线真实标注上完成验证（Top-1 IoU `0.8625`），但 TL3588-EVM 海康相机尚未接入，现场相机图像分布仍需接入后复测，不能把离线数据集结果直接当成现场精度。
 
 ## 4.2 获取演示权重（ONNX，不入库）
 

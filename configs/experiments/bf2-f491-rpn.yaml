@@ -1,0 +1,44 @@
+# BF2-F491 真实数据 RPN（320×320，width=32，seed=0，120 epochs）
+# 训练与验证：
+#   python scripts/train_rpn.py --manifest data/manifest.csv --image-root data/raw \
+#     --labels data/labels/roi --train-split data/splits/bf2-f491-train.txt \
+#     --val-split data/splits/bf2-f491-val.txt --only-labeled \
+#     --img-size 320 --width 32 --epochs 120 --kmeans-anchors --seed 0 \
+#     --out outputs/bf2_f491_rpn_320_w32_e120_seed0
+# ONNX 导出：
+#   python scripts/export_onnx.py \
+#     --rpn-weights outputs/bf2_f491_rpn_320_w32_e120_seed0/best.pt \
+#     --out outputs/bf2_f491_rpn_320_w32_e120_seed0/onnx
+quality:
+  enabled: false
+
+locate:
+  enabled: true
+  type: rpn
+  weights: outputs/bf2_f491_rpn_320_w32_e120_seed0/onnx/rpn.onnx
+  input_size: 320
+  score_thr: 0.5
+  pre_topk: 3000
+  post_topk: 1
+  min_size: 8.0
+  max_rois: 1
+  nms_ciou: true
+  nms_thr: 0.5
+  merge_iom_thr: null
+  nms:
+    type: ciou_nms
+    thr: 0.5
+  anchors_wh: [
+    [20.0, 12.75],
+    [49.93181818181818, 52.02272727272727],
+    [36.916666666666664, 121.58333333333333],
+    [146.16666666666666, 38.166666666666664],
+    [70.1, 111.25],
+    [91.83333333333333, 128.25],
+    [109.66666666666667, 109.16666666666667],
+    [116.94565217391305, 124.6304347826087],
+    [138.48, 118.08],
+  ]
+
+reflect:
+  enabled: false
