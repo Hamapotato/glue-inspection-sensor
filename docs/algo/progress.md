@@ -6,6 +6,12 @@
 > 任务完成度：30 / 41（未完成：A-06、B-05/06/11/12、D-05、E-01~04、E-08）
 >
 > **2026-12-18 更新**：BF2-F491 已导入 123 张有效 RoI 标注（139 个框/多边形；训练 74 / 验证 25，1 张未标注 NG 跳过；测试集不用于调参）。BF2-F491 RPN 验证集 Top-1 IoU `0.8625`、命中率 `96%`；TL3588-EVM 上 FP16 RKNN locate p50 `6.55 ms`，完整链路 p50 `26.00 ms`（`37.5 fps`）。详见 [RKNN 报告](reports/npu-rknn.md) 与 [BF2-F491 RK3588 部署](../project/bf2-f491-rk3588-deploy.md)。
+>
+> **2026-12-20 更新**：`feat/host-app` 的 Rust 上位机加入生产工作台布局，
+> 保留相机、配方、历史、统计和设置页；`cargo test --release` 共
+> `55` 项通过。当前已有文件回放、单路命令式 MVS 相机页和生产工作台原型；
+> 三路同步、硬件触发、PLC/IO、总体胶路真实数据源和产线验收仍未完成。
+> 统一入口见 [Rust 上位机说明](../../host/README.md)。
 
 ---
 
@@ -126,10 +132,10 @@ S  软件端        ████████░░  85%   相机（MVS）、CPU/
 
 | 组件 | 分支 | 状态 | 实测/说明 |
 | --- | --- | --- | --- |
-| Windows 上位机（Rust + egui） | `feat/host-app` | 可用 | 检测/配方/历史/统计/设置 5 页；17 项测试；1280×960 单帧 **p50 7.6 ms / p95 17.2 ms** |
+| Windows 上位机（Rust + egui） | `feat/host-app` | 可用 | 检测/相机/配方/历史/统计/设置 6 页；生产工作台原型；单路 MVS 相机页；Rust workspace 55 项测试 |
 | C++ 训练工程（libtorch） | `feat/train-cpp` | 可跑 | RPN **319 samples/s**（Python ≈34，约 9×）；YOLO 5L **47 samples/s**（Python ≈2.7，约 17×） |
 | RK3588 无界面服务 | `feat/host-app` | 已编译/验证 | `glue-agent` aarch64-musl 静态单文件 + systemd 单元；TL3588-EVM 原生编译 `glue-cli/glue-agent --features rknn` 通过 |
-| 图像质量门控 | `feat/host-app` | 已实现 | `NO_QUALITY`（过暗/过曝/低对比度/模糊），阈值走配置，29 项 Rust 测试通过 |
+| 图像质量门控 | `feat/host-app` | 已实现 | `NO_QUALITY`（过暗/过曝/低对比度/模糊），阈值走配置，包含在 Rust workspace 55 项测试中 |
 | 相机（MVS）接入 | `feat/host-app` | 已接入 | 单路 1440×1080 Mono8 连续采集；GUI 相机页 + `--camera` 模式 |
 | NPU 推理 | `feat/host-app` | RK3588 已实测 | TL3588-EVM：BF2-F491 RPN FP16 RKNN locate p50 `6.55 ms`、完整链路 `26.00 ms`（`37.5 fps`）；QCS8550：AidLite/QNN 官方模型 2.27 ms，我们的 RPN 待 QNN `.ctx.bin`，见 [npu-rknn.md](reports/npu-rknn.md) |
 | ONNX 导出（B1/B2） | `feat/b1-b2-models` | 已验证 | RPN 3.87 MB、YOLO5FL 26.6 MB；onnxruntime 与 PyTorch 最大误差 2.6e-6，见 [p5-onnx.md](reports/p5-onnx.md) |
