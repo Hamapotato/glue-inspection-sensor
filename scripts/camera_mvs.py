@@ -41,6 +41,12 @@ AUTO_MODES = {"off": 0, "once": 1, "continuous": 2}
 
 
 def load_mvimport(sdk: str | None) -> None:
+    # 非交互 SSH / systemd 不会读取 ~/.bashrc；导入 MvImport 前补齐 MVS 默认环境变量。
+    sdk_root = Path(os.environ.get("MVCAM_SDK_PATH", "/opt/MVS"))
+    os.environ.setdefault("MVCAM_SDK_PATH", str(sdk_root))
+    os.environ.setdefault("MVCAM_COMMON_RUNENV", str(sdk_root / "lib"))
+    os.environ.setdefault("MVCAM_SOFTWARE_LIBENV", str(sdk_root / "lib"))
+    os.environ.setdefault("MVCAM_GENICAM_CLPROTOCOL", str(sdk_root / "lib" / "CLProtocol"))
     candidates = ([sdk] if sdk else []) + [p for p in DEFAULT_SDK_PATHS if p]
     for p in candidates:
         if p and Path(p).is_dir():
