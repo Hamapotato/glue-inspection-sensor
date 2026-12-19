@@ -42,7 +42,6 @@ try {
         $viewerDll,
         "--screenshot", $screenshot,
         "--history", $history,
-        "--port", "0",
         "--verdict", "OK,OK,NG,OK,NG,NG,OK,OK,OK,NG",
         "--screenshot-delay-ms", "400"
     )) {

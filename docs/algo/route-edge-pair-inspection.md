@@ -1,6 +1,6 @@
 # 自研总体胶路边缘对检测实现与使用
 
-> 日期：2026-12-19
+> 日期：2026-12-20
 > 分支：`feat/route-edge-pair-inspection`
 > 状态：R1～R2 已实现，R3 基础判定合成闭环通过；标准边缘对配方持久化、
 > 真实模型、真实相机和产线验收未完成
@@ -26,6 +26,7 @@
 | 模块 | 作用 |
 |---|---|
 | `algo/route_dataset.py` | 生成总体胶路、局部拍摄图、真值掩膜、标签和 manifest |
+| `algo/route_sample_sets.py` | 编排三套总体模板和每套三档局部数据集 |
 | `algo/route_model.py` | 加载标准胶路、生成理论卡尺、执行刚体变换 |
 | `algo/edge_pair.py` | 亚像素剖面采样、边缘对、连续性、位姿和缺陷判定 |
 | `algo/route_pipeline.py` | 通过 `GlueSegmenter` 注入分割结果并执行单帧流水线 |
@@ -63,6 +64,18 @@ source=synthetic
 acceptance_eligible=false
 model_validation_status=not_run
 ```
+
+三套模板、三档样本的生成入口：
+
+```powershell
+py -3 scripts/generate_route_sample_sets.py `
+  --out outputs/synthetic/glue-route-sample-sets-v2
+```
+
+每套工程包含 `template/` 和 `clean/occasional/severe`；每档 21 张，共
+189 张。工作台先选择模板图，再选择同一 `route_id` 的样本文件夹。完整目录、
+参数和验证见
+[总体胶路三套三档合成样本集](route-sample-sets.md)。
 
 ## 4. 算法处理
 
@@ -144,6 +157,17 @@ bend:   6/6 BENT
   原始灰度图上。
 
 这些数字只是合成流程验证，不能写成真实分割、真实相机或产线验收指标。
+
+三套三档 v2 数据在同一真值掩膜口径下另得到：
+
+```text
+主类别匹配：189 / 189
+clean：63 / 63 OK
+occasional：63 / 63 匹配
+severe：63 / 63 匹配
+```
+
+该结果同样只用于验证样本设计与边缘对判定是否自洽。
 
 ## 6. 模型状态
 

@@ -65,6 +65,11 @@ public sealed class PythonRouteInspectionBackend(ViewerOptions options)
         {
             startInfo.ArgumentList.Add(argument);
         }
+        if (!string.IsNullOrWhiteSpace(request.TemplatePath))
+        {
+            startInfo.ArgumentList.Add("--template");
+            startInfo.ArgumentList.Add(request.TemplatePath);
+        }
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
 
         using var process = new Process { StartInfo = startInfo };

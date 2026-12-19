@@ -61,6 +61,41 @@ def _find_dataset_root(
     )
 
 
+def _find_template_route(template_path: Path) -> Path:
+    """从所选模板图片或其上级目录定位配套 route.json。"""
+
+    for candidate in template_path.parents:
+        route_path = candidate / "route.json"
+        if route_path.is_file():
+            return route_path
+    raise FileNotFoundError(
+        f"所选模板图片附近没有 route.json，无法校验路线：{template_path}"
+    )
+
+
+def _validate_template_extent(
+    reference: np.ndarray,
+    route: RouteTemplate,
+    template_path: Path,
+) -> None:
+    """拒绝与路线工件坐标尺寸明显不匹配的模板图片。"""
+
+    height, width = reference.shape[:2]
+    x_min, x_max = float(np.min(route.x)), float(np.max(route.x))
+    y_min, y_max = float(np.min(route.y)), float(np.max(route.y))
+    if (
+        x_min < 0.0
+        or y_min < 0.0
+        or x_max > width
+        or y_max > height
+    ):
+        raise ValueError(
+            "所选模板图片尺寸与路线坐标不一致："
+            f"route=({x_min:.1f},{y_min:.1f})–({x_max:.1f},{y_max:.1f})，"
+            f"image={width}x{height}，文件={template_path}"
+        )
+
+
 def _verdict_for_status(status: str) -> str:
     """把系统状态和质量状态分开映射到前端判定。"""
 
@@ -89,6 +124,11 @@ def main() -> int:
     parser.add_argument("--image", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--dataset", default=None)
+    parser.add_argument(
+        "--template",
+        default=None,
+        help="总体模板图片；其目录或上级目录必须含配套 route.json",
+    )
     parser.add_argument("--config", default=None)
     args = parser.parse_args()
 
@@ -105,7 +145,11 @@ def main() -> int:
     mask_path = dataset_root / "masks" / "glue" / f"{image_id}.png"
     label_path = dataset_root / "labels" / f"{image_id}.json"
     route_path = dataset_root / "route.json"
-    reference_path = dataset_root / "global" / "route_reference.png"
+    reference_path = (
+        Path(args.template).resolve()
+        if args.template
+        else dataset_root / "global" / "route_reference.png"
+    )
     for required in (mask_path, label_path, route_path, reference_path):
         if not required.is_file():
             raise FileNotFoundError(f"生成数据集缺少配套文件：{required}")
@@ -119,6 +163,28 @@ def main() -> int:
     label = json.loads(label_path.read_text(encoding="utf-8"))
     config = load_config(args.config)
     route = RouteTemplate.from_json(route_path)
+    template_route_path = (
+        _find_template_route(reference_path)
+        if args.template
+        else route_path
+    )
+    template_route_data = json.loads(
+        template_route_path.read_text(encoding="utf-8")
+    )
+    template_route_id = str(template_route_data.get("route_id", ""))
+    if template_route_id != route.route_id:
+        raise ValueError(
+            "总体模板与样本路线不匹配："
+            f"template.route_id={template_route_id!r}，"
+            f"sample.route_id={route.route_id!r}"
+        )
+    if str(label.get("route_id", "")) != route.route_id:
+        raise ValueError(
+            "样本标签与 route.json 不匹配："
+            f"label.route_id={label.get('route_id')!r}，"
+            f"route.route_id={route.route_id!r}"
+        )
+    _validate_template_extent(reference, route, reference_path)
     inspector = RouteInspector(
         route,
         config,
@@ -156,6 +222,8 @@ def main() -> int:
         "input_image": str(image_path),
         "dataset_root": str(dataset_root),
         "route_id": route.route_id,
+        "template_path": str(reference_path),
+        "template_route_id": template_route_id,
         "source": "synthetic",
         "acceptance_eligible": False,
         "model_validation_status": "not_run",

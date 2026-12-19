@@ -31,6 +31,10 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 接入查看器内存帧接收、OK 零图片写入和 NG 原子保存
 - [x] 将内存帧脚本、图形输出和 TCP 接线归档到正式 `glue_m06_inspection_v1.sol`
 - [x] 归档当前 BF2-F491 V2 方案、实际 Nvidia 模型和真实图像数据集
+- [x] 完成脱离 VM 的总体胶路模板、动态卡尺和边缘对自研原型
+- [x] 生成三套不同总体胶路及 clean/occasional/severe 三档合成样本
+- [x] 工作台接入模板选择、样本文件夹选择和三图本地检测链路
+- [x] 默认工作台去除 TCP 监听，改为本地输入模式
 - [ ] 训练并部署经真实数据验证的胶条/背景分割模型
 - [ ] 完成真实相机标定、尺寸验证和缺陷验收
 
@@ -71,6 +75,8 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [BF2-F491 V2 资产包](deployment/visionmaster/glue_bf2f491_inspection_v2/README.md)
 - [VM 结果查看器](deployment/vm-viewer/README.md)
 - [M06 同轨迹验证数据集](docs/algo/m06-matched-validation-dataset.md)
+- [自研总体胶路边缘对检测](docs/algo/route-edge-pair-inspection.md)
+- [总体胶路三套三档合成样本集](docs/algo/route-sample-sets.md)
 - [任务清单](docs/algo/tasks.md)
 - [旧论文算法归档](archive/legacy-paper-algorithm/README.md)
 - [非主线文档归档](archive/non-mainline-docs/README.md)
@@ -108,6 +114,10 @@ py -3 scripts/export_visiontrain_annotations.py `
 # 生成 M06 同轨迹验证集（1 张模板 + 19 正常 + 80 异常）
 py -3 scripts/generate_m06_validation_dataset.py `
   --out outputs/m06-validation/glue-m06-matched-v1-100
+
+# 生成三套总体模板、三档样本（每档 21 张，共 189 张）
+py -3 scripts/generate_route_sample_sets.py `
+  --out outputs/synthetic/glue-route-sample-sets-v2
 ```
 
 ## 验证边界
@@ -116,9 +126,11 @@ py -3 scripts/generate_m06_validation_dataset.py `
 运行中观察到断胶、过宽、过窄和气泡响应。尚无逐类命中数、误报率、耗时等
 冻结指标；M06 验证集仍是合成数据，真实相机胶宽和缺陷验收也尚未完成。
 
-VM 结果查看器已完成原图/卡尺图按时间绑定、TCP OK/NG 接收、历史保存、回看和
-确认式清理的前端冒烟验证；该结果只证明前端数据链路可用，不代表检测准确率或
-产线环境已经验收。当前 48 项 Python 主线测试和前端冒烟测试均通过。
+VM 结果查看器保留旧 TCP 协议代码作为兼容入口；当前默认工作台已改为本地
+模板/样本文件夹/自研后端模式，启动时不监听 `127.0.0.1:5001`。三套三档共
+189 张高分辨率合成图的真值掩膜边缘对主判定全部匹配，但只证明合成样本和
+自研量测链路自洽，不代表现有分割模型或真实产线已经验收。当前 60 项 Python
+测试和前端冒烟测试均通过。
 
 正式 `glue_m06_inspection_v1.sol` 已包含内存帧脚本、通信和图形输出接线；
 VM 4.4 脚本 API 静态编译、帧字段和 OK 无缺陷明细冒烟测试通过。查看器源码

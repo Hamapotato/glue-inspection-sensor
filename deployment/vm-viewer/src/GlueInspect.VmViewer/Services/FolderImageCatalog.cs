@@ -21,6 +21,9 @@ public static class FolderImageCatalog
             ".tiff",
         };
 
+    public static bool IsSupportedImage(string path) =>
+        SupportedExtensions.Contains(Path.GetExtension(path));
+
     public static FolderImageListing Open(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder))

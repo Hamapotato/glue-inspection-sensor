@@ -369,11 +369,17 @@ def _defect_interval(
     rng: np.random.Generator,
     s_view_center: float,
     settings: Mapping[str, Any],
+    *,
+    span_config_key: str = "interval_span_s",
 ) -> tuple[float, float]:
     """在视野中心附近生成缺陷的总体弧长区间。"""
 
     defect_cfg = settings["defects"]
-    span = _uniform(rng, defect_cfg["interval_span_s"])
+    span_bounds = defect_cfg.get(
+        span_config_key,
+        defect_cfg["interval_span_s"],
+    )
+    span = _uniform(rng, span_bounds)
     center = s_view_center + _uniform(rng, defect_cfg["center_jitter_s"])
     start = max(0.02, center - span / 2.0)
     end = min(0.98, center + span / 2.0)
@@ -676,6 +682,11 @@ def _apply_scenario(
         rng,
         s_view_center,
         settings,
+        span_config_key=(
+            "bend_interval_span_s"
+            if scenario == "bend"
+            else "interval_span_s"
+        ),
     )
     if scenario in {"wide", "narrow"}:
         taper_ratio = float(defect_cfg["taper_ratio"])
@@ -825,10 +836,18 @@ def _validate_settings(settings: Mapping[str, Any]) -> None:
     )
     if min(image_height, image_width, global_height, global_width) <= 0:
         raise ValueError("图像尺寸必须全部大于零")
-    counts = settings["counts"]
-    for scenario in SCENARIOS:
-        if int(counts.get(scenario, 0)) <= 0:
-            raise ValueError(f"counts.{scenario} 必须大于零")
+    sequence = settings.get("scenario_sequence")
+    if sequence is not None:
+        if not sequence:
+            raise ValueError("scenario_sequence 不能为空")
+        unknown = sorted(set(sequence) - set(SCENARIOS))
+        if unknown:
+            raise ValueError(f"scenario_sequence 包含未知场景：{unknown}")
+    else:
+        counts = settings["counts"]
+        for scenario in SCENARIOS:
+            if int(counts.get(scenario, 0)) <= 0:
+                raise ValueError(f"counts.{scenario} 必须大于零")
 
 
 def generate_route_local_dataset(
@@ -852,8 +871,28 @@ def generate_route_local_dataset(
     global_height, global_width = (
         int(value) for value in settings["global_image_size"]
     )
-    counts = {scenario: int(settings["counts"][scenario]) for scenario in SCENARIOS}
-    total_samples = sum(counts.values())
+    configured_sequence = settings.get("scenario_sequence")
+    if configured_sequence is not None:
+        sample_plan: list[tuple[str, int]] = []
+        occurrences = {scenario: 0 for scenario in SCENARIOS}
+        counts = {scenario: 0 for scenario in SCENARIOS}
+        for scenario_value in configured_sequence:
+            scenario = str(scenario_value)
+            sample_plan.append((scenario, occurrences[scenario]))
+            occurrences[scenario] += 1
+            counts[scenario] += 1
+        total_samples = len(sample_plan)
+    else:
+        counts = {
+            scenario: int(settings["counts"][scenario])
+            for scenario in SCENARIOS
+        }
+        sample_plan = [
+            (scenario, variant_index)
+            for scenario in SCENARIOS
+            for variant_index in range(counts[scenario])
+        ]
+        total_samples = len(sample_plan)
 
     root = Path(output_dir)
     if root.exists() and any(root.iterdir()):
@@ -906,99 +945,102 @@ def generate_route_local_dataset(
     scenario_first_image: dict[str, Path] = {}
     global_index = 0
 
-    for scenario in SCENARIOS:
-        for variant_index in range(counts[scenario]):
-            sample_seed = (
-                actual_seed + global_index * 10_007 + 1_000_003
-            )
-            rng = np.random.default_rng(sample_seed)
-            fraction = (variant_index + 1.0) / (counts[scenario] + 1.0)
-            s_view_center = s_min + fraction * (s_max - s_min)
-            camera = _make_camera(
-                rng,
-                base_route,
-                s_view_center,
-                local_height,
-                local_width,
-                settings,
-            )
-            actual_route, break_interval, defects = _apply_scenario(
-                rng,
-                base_route,
-                s_view_center,
-                scenario,
-                settings,
+    sample_set_id = settings.get("sample_set_id")
+    tier = settings.get("tier")
+    for scenario, variant_index in sample_plan:
+        sample_seed = actual_seed + global_index * 10_007 + 1_000_003
+        rng = np.random.default_rng(sample_seed)
+        fraction = (
+            (global_index + 1.0) / (total_samples + 1.0)
+            if configured_sequence is not None
+            else (variant_index + 1.0) / (counts[scenario] + 1.0)
+        )
+        s_view_center = s_min + fraction * (s_max - s_min)
+        camera = _make_camera(
+            rng,
+            base_route,
+            s_view_center,
+            local_height,
+            local_width,
+            settings,
+        )
+        actual_route, break_interval, defects = _apply_scenario(
+            rng,
+            base_route,
+            s_view_center,
+            scenario,
+            settings,
+        )
+
+        mask, actual_local_centers = _render_route_mask(
+            actual_route,
+            camera.actual_transform,
+            local_height,
+            local_width,
+            break_interval=break_interval,
+            break_margin_px=float(settings["defects"]["break_margin_px"]),
+        )
+        glue_pixels = int((mask > 0).sum())
+        if glue_pixels <= 0:
+            raise RuntimeError(
+                f"{scenario}/{variant_index} 生成的局部胶条为空"
             )
 
-            mask, actual_local_centers = _render_route_mask(
-                actual_route,
-                camera.actual_transform,
-                local_height,
-                local_width,
-                break_interval=break_interval,
-                break_margin_px=float(settings["defects"]["break_margin_px"]),
-            )
-            glue_pixels = int((mask > 0).sum())
-            if glue_pixels <= 0:
-                raise RuntimeError(
-                    f"{scenario}/{variant_index} 生成的局部胶条为空"
+        predicted_local_centers = _transform_points(
+            _route_points(base_route),
+            camera.nominal_transform,
+        )
+        actual_base_local_centers = _transform_points(
+            _route_points(base_route),
+            camera.actual_transform,
+        )
+        visible_start, visible_end = _visible_route_range(
+            base_route,
+            camera.actual_transform,
+            local_height,
+            local_width,
+            margin_px=12.0,
+        )
+        for defect in defects:
+            if "s_start" in defect and "s_end" in defect:
+                overlap = min(visible_end, float(defect["s_end"])) - max(
+                    visible_start,
+                    float(defect["s_start"]),
                 )
+                if overlap <= 0.0:
+                    raise RuntimeError("缺陷区间没有落入局部可见范围")
 
-            predicted_local_centers = _transform_points(
-                _route_points(base_route),
-                camera.nominal_transform,
-            )
-            actual_base_local_centers = _transform_points(
-                _route_points(base_route),
-                camera.actual_transform,
-            )
-            visible_start, visible_end = _visible_route_range(
-                base_route,
-                camera.actual_transform,
-                local_height,
-                local_width,
-                margin_px=12.0,
-            )
-            for defect in defects:
-                if "s_start" in defect and "s_end" in defect:
-                    overlap = min(visible_end, float(defect["s_end"])) - max(
-                        visible_start,
-                        float(defect["s_start"]),
-                    )
-                    if overlap <= 0.0:
-                        raise RuntimeError("缺陷区间没有落入局部可见范围")
+        image = _render_image(rng, mask, settings)
+        image_id = _frame_id(
+            global_index,
+            route_id,
+            s_view_center,
+            scenario,
+            variant_index,
+        )
+        image_path = root / "frames" / f"{image_id}.png"
+        mask_path = root / "masks" / "glue" / f"{image_id}.png"
+        overlay_path = root / "overlays" / f"{image_id}.png"
+        label_path = root / "labels" / f"{image_id}.json"
+        if not cv2.imwrite(str(image_path), image):
+            raise OSError(f"无法写入局部图像：{image_path}")
+        if not cv2.imwrite(str(mask_path), mask):
+            raise OSError(f"无法写入局部掩膜：{mask_path}")
+        _write_overlay(
+            image,
+            mask,
+            predicted_local_centers,
+            actual_local_centers,
+            overlay_path,
+        )
 
-            image = _render_image(rng, mask, settings)
-            image_id = _frame_id(
-                global_index,
-                route_id,
-                s_view_center,
-                scenario,
-                variant_index,
-            )
-            image_path = root / "frames" / f"{image_id}.png"
-            mask_path = root / "masks" / "glue" / f"{image_id}.png"
-            overlay_path = root / "overlays" / f"{image_id}.png"
-            label_path = root / "labels" / f"{image_id}.json"
-            if not cv2.imwrite(str(image_path), image):
-                raise OSError(f"无法写入局部图像：{image_path}")
-            if not cv2.imwrite(str(mask_path), mask):
-                raise OSError(f"无法写入局部掩膜：{mask_path}")
-            _write_overlay(
-                image,
-                mask,
-                predicted_local_centers,
-                actual_local_centers,
-                overlay_path,
-            )
-
-            component_count = _component_count(
-                mask,
-                min_area_px=int(settings["route"]["min_width_px"]),
-            )
-            expected_result = EXPECTED_RESULTS[scenario]
-            defect_types = [str(item["type"]) for item in defects]
-            label_data = {
+        component_count = _component_count(
+            mask,
+            min_area_px=int(settings["route"]["min_width_px"]),
+        )
+        expected_result = EXPECTED_RESULTS[scenario]
+        defect_types = [str(item["type"]) for item in defects]
+        label_data = {
                 "image_id": image_id,
                 "image": f"frames/{image_id}.png",
                 "mask": f"masks/glue/{image_id}.png",
@@ -1043,41 +1085,45 @@ def generate_route_local_dataset(
                 "actual_max_width_px": round(float(np.max(actual_route.width)), 6),
                 "generator_seed": actual_seed,
                 "sample_seed": sample_seed,
+                "sample_set_id": sample_set_id,
+                "tier": tier,
                 "acceptance_eligible": False,
                 "model_validation_status": "not_run",
                 "warning": (
                     "合成数据仅用于自研理论轨迹卡尺与边缘对算法开发，"
                     "不能替代真实相机和真实缺陷验收。"
                 ),
-            }
-            label_path.write_text(
-                json.dumps(label_data, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+        }
+        label_path.write_text(
+            json.dumps(label_data, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
-            rows.append(
-                {
-                    "image_id": image_id,
-                    "image": label_data["image"],
-                    "mask": label_data["mask"],
-                    "route_id": route_id,
-                    "s_gun": f"{camera.s_gun:.8f}",
-                    "s_view_center": f"{camera.s_view_center:.8f}",
-                    "scenario": scenario,
-                    "expected_result": expected_result,
-                    "defect_types": ";".join(defect_types),
-                    "component_count": component_count,
-                    "glue_pixels": glue_pixels,
-                    "generator_seed": actual_seed,
-                    "sample_seed": sample_seed,
-                    "source": "synthetic",
-                    "acceptance_eligible": 0,
-                    "model_validation_status": "not_run",
-                }
-            )
-            scenario_counts[scenario] += 1
-            scenario_first_image.setdefault(scenario, image_path)
-            global_index += 1
+        rows.append(
+            {
+                "image_id": image_id,
+                "image": label_data["image"],
+                "mask": label_data["mask"],
+                "route_id": route_id,
+                "sample_set_id": sample_set_id,
+                "tier": tier,
+                "s_gun": f"{camera.s_gun:.8f}",
+                "s_view_center": f"{camera.s_view_center:.8f}",
+                "scenario": scenario,
+                "expected_result": expected_result,
+                "defect_types": ";".join(defect_types),
+                "component_count": component_count,
+                "glue_pixels": glue_pixels,
+                "generator_seed": actual_seed,
+                "sample_seed": sample_seed,
+                "source": "synthetic",
+                "acceptance_eligible": 0,
+                "model_validation_status": "not_run",
+            }
+        )
+        scenario_counts[scenario] += 1
+        scenario_first_image.setdefault(scenario, image_path)
+        global_index += 1
 
     if global_index != total_samples:
         raise RuntimeError(
@@ -1097,9 +1143,16 @@ def generate_route_local_dataset(
         "warning": "仅用于自研理论轨迹和边缘对算法开发；不得作为真实指标验收数据。",
         "seed": actual_seed,
         "route_id": route_id,
+        "sample_set_id": sample_set_id,
+        "tier": tier,
         "route_length_px": round(base_route.length_px, 6),
         "sample_count": total_samples,
         "scenario_counts": scenario_counts,
+        "scenario_sequence": (
+            list(configured_sequence)
+            if configured_sequence is not None
+            else None
+        ),
         "pixel_format": "Mono8",
         "image_size": {
             "height": local_height,

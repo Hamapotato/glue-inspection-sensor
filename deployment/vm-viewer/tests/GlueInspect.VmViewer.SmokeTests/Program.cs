@@ -364,6 +364,14 @@ static async Task TestInputControllerAsync(string testRoot)
             submitted.Add(frame);
             return Task.CompletedTask;
         });
+    await controller.LoadTemplateAsync(routeMapPath);
+    Assert(
+        controller.HasTemplate
+        && string.Equals(
+            controller.TemplatePath,
+            Path.GetFullPath(routeMapPath),
+            StringComparison.OrdinalIgnoreCase),
+        "总体模板选择接口未保存模板图片路径");
     await controller.LoadFolderAsync(inputFolder);
     Assert(controller.Images.Count == 2, "控制端图片列表数量错误");
 
@@ -372,6 +380,12 @@ static async Task TestInputControllerAsync(string testRoot)
         () => !controller.IsBusy && submitted.Count >= 1,
         "单击图片未触发自研后端检测");
     Assert(fakeBackend.CallCount >= 1, "单击图片未调用检测后端");
+    Assert(
+        string.Equals(
+            fakeBackend.LastRequest?.TemplatePath,
+            Path.GetFullPath(routeMapPath),
+            StringComparison.OrdinalIgnoreCase),
+        "检测请求未携带界面选择的总体模板路径");
     Assert(
         submitted[0].RouteMap is not null
         && submitted[0].SourceLabel == "sample-001.png",
@@ -695,6 +709,7 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
 {
     public string DisplayName => "测试检测后端";
     public int CallCount { get; private set; }
+    public InspectionBackendRequest? LastRequest { get; private set; }
 
     public async Task<InspectionBackendResult> InspectAsync(
         InspectionBackendRequest request,
@@ -702,6 +717,7 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
         CancellationToken cancellationToken = default)
     {
         CallCount++;
+        LastRequest = request;
         await Task.Delay(15, cancellationToken);
         return new InspectionBackendResult(
             "NG",

@@ -1,27 +1,23 @@
-# GlueInspect VM Viewer
+# GlueInspect 本地检测工作台
 
-> 状态：0.5.0；内存帧、左侧输入控制台、三图链路和 UI 冒烟测试通过。
+> 状态：0.6.0；模板/样本选择、三图链路和 UI 冒烟测试通过，默认不监听 TCP。
 
-VisionMaster 结果查看器和本地输入控制工作台。当前支持：
+当前默认支持：
 
-- 在 `127.0.0.1:5001` 监听 VM TCP 客户端；
-- 从 GIFR v1 字节流拆帧并校验两张图片、判定和缺陷信息；
-- 把 Mono8/RGB24 原始像素直接在内存中转换为 WPF 位图；
-- 同时显示原图和卡尺检测图；
-- 把 VM 的缺陷类型代号同时显示为中文名称；
+- 分别选择总体模板图片和样本文件夹；
+- 扫描样本文件夹、生成缩略图、单击输入和连续输入；
+- 把模板路径传给自研后端，并校验模板与样本 `route_id`；
+- 同时显示原图、二值检测叠加图和总体胶路质量图；
 - OK 只刷新界面，不创建图片或历史目录；
-- NG 把两张图和 `record.json` 原子保存到 `D:\GlueVM\history`；
+- NG 把三张图和 `record.json` 原子保存到 `D:\GlueVM\history`；
 - 回看 NG 历史、缩放、平移和适应窗口。
 - “双图同步”开关控制两张图片同步或独立缩放、平移。
-- 左侧打开图片文件夹、生成缩略图列表、单击单张输入和连续输入。
-- 通过 `IInspectionBackend` 调用自研 Python 单帧入口，显示原图、检测叠加图和
-  总体胶路质量图。
 - 检测叠加图以实际送入检测器的后处理二值掩膜为底图，黑 `0` 白 `255`；卡尺和
   边缘证据叠加在二值图上。
 - 通过 `ICameraImageSource` 预留相机图像源；当前未配置 SDK，不伪造连接。
 
-VM TCP 路径仍然只负责显示外部结果；本地控制路径才调用自研检测后端。两者最终
-共用同一结果墙、统计、历史和三图显示链路。
+`MemoryFrameReceiver`、`TcpResultReceiver` 和 GIFR v1 代码保留作历史兼容，
+默认入口不会创建监听器。
 
 ## 启动
 
@@ -42,16 +38,14 @@ dotnet run --project .
 
 ```text
 --history D:\GlueVM\history
---host 127.0.0.1
---port 5001
 --controller-output D:\GlueVM\controller
 --input-folder <可选：启动时加载的图片目录>
 ```
 
-VM 必须配置为 TCP 客户端并主动连接查看器。旧 `--images`、`--match-window-ms`
-和 `--tcp-client` 参数仍由兼容代码解析，但默认内存界面不使用目录图片。
+旧 `--host`、`--port`、`--images`、`--match-window-ms` 和 `--tcp-client`
+参数由兼容代码解析，但默认本地界面不使用它们，也不启动监听。
 
-## 通信格式
+## 旧通信格式（兼容代码）
 
 一帧同时包含：
 

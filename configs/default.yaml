@@ -207,6 +207,82 @@ route_local_dataset:
   preview:
     tile_size: [360, 480]
 
+# 三套总体胶路工程及三档局部样本集。
+# 每套工程的 clean/occasional/severe 共用同一条完整正常总体路线。
+# 21 张局部图按全局序号均布，覆盖相机配置的 s_min 到 s_max。
+# [合成边界] 只能用于界面演示、位置覆盖和算法链路冒烟，不能作为验收指标。
+route_sample_sets:
+  version: glue-route-sample-sets-v2
+  seed: 20261220
+  tier_order: [clean, occasional, severe]
+  dataset_overrides:
+    camera:
+      s_min: 0.06
+      s_max: 0.94
+    defects:
+      # 较长、较缓的局部弯曲形成稳定位置偏差，避免把急弯误造成断胶。
+      bend_amplitude_px: [30.0, 35.0]
+      bend_interval_span_s: [0.10, 0.11]
+    route:
+      point_count: 501
+      margin_ratio: 0.06
+      base_width_px: 42.0
+      width_variation: 0.012
+      min_width_px: 12.0
+  tiers:
+    clean:
+      scenario_sequence:
+        [normal, normal, normal, normal, normal, normal, normal,
+         normal, normal, normal, normal, normal, normal, normal,
+         normal, normal, normal, normal, normal, normal, normal]
+    occasional:
+      scenario_sequence:
+        [normal, bend, normal, normal, normal, normal, break, normal,
+         normal, wide, normal, narrow, normal, normal, bend, normal,
+         normal, break, normal, normal, normal]
+    severe:
+      scenario_sequence:
+        [break, wide, normal, bend, narrow, break, wide, normal,
+         bend, narrow, break, wide, normal, bend, narrow, break,
+         wide, normal, narrow, normal, normal]
+  sets:
+    - sample_set_id: route-set-01
+      display_name: 单波平稳胶路
+      route_id: route-set-01
+      seed: 20261220
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.48
+          amplitude_ratio: 0.18
+          wave_count: 0.80
+          phase_rad: 0.15
+          drift_ratio: 0.025
+          base_width_px: 42.0
+    - sample_set_id: route-set-02
+      display_name: 双波反向漂移胶路
+      route_id: route-set-02
+      seed: 20261221
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.53
+          amplitude_ratio: 0.24
+          wave_count: 1.35
+          phase_rad: -0.85
+          drift_ratio: -0.03
+          base_width_px: 38.0
+    - sample_set_id: route-set-03
+      display_name: 多波上升胶路
+      route_id: route-set-03
+      seed: 20261222
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.49
+          amplitude_ratio: 0.20
+          wave_count: 2.05
+          phase_rad: 1.10
+          drift_ratio: 0.045
+          base_width_px: 46.0
+
 # 自研理论轨迹卡尺与边缘对缺陷检测。
 # 所有结构参数和判定阈值均在此配置；真实验收前仍须用真实数据重新冻结。
 route_inspection:

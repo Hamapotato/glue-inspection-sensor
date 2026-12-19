@@ -11,13 +11,12 @@ using GlueInspect.VmViewer.Services;
 namespace GlueInspect.VmViewer.ViewModels;
 
 /// <summary>
-/// 查看 VisionMaster 内存图像帧。
-/// 每帧同时显示两张图，OK 不写盘，仅 NG 原子保存到历史目录。
+/// 本地图像检测工作台。
+/// 模板、样本文件夹和自研后端都在进程内编排，默认不启动 TCP 监听。
 /// </summary>
 public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 {
     private readonly ViewerOptions _options;
-    private readonly MemoryFrameReceiver _receiver = new();
     private readonly HistoryStore _historyStore;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly InspectionStatistics _statistics = new();
@@ -27,24 +26,25 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private BitmapSource? _lastLiveOriginalImage;
     private BitmapSource? _lastLiveCaliperImage;
     private BitmapSource? _lastLiveRouteMapImage;
-    private string _originalName = "等待 VisionMaster 内存原图";
-    private string _caliperName = "等待 VisionMaster 内存卡尺图";
+    private string _originalName = "等待本地样本原图";
+    private string _caliperName = "等待检测叠加图";
     private string _routeMapName = "等待总体胶路图";
-    private string _lastLiveOriginalName = "等待 VisionMaster 内存原图";
-    private string _lastLiveCaliperName = "等待 VisionMaster 内存卡尺图";
+    private string _lastLiveOriginalName = "等待本地样本原图";
+    private string _lastLiveCaliperName = "等待检测叠加图";
     private string _lastLiveRouteMapName = "等待总体胶路图";
     private string _verdictText = "待判定";
-    private string _verdictSubText = "等待 VM 发送内存帧";
+    private string _verdictSubText = "等待选择本地样本";
     private string _defectSummaryText = "等待缺陷明细";
     private Brush _verdictBrush = new SolidColorBrush(Color.FromRgb(0x6B, 0x77, 0x87));
-    private string _tcpState = "正在启动";
-    private Brush _tcpBrush = new SolidColorBrush(Color.FromRgb(0xF4, 0xB7, 0x42));
+    private string _inputModeState = "本地输入模式";
+    private Brush _inputModeBrush =
+        new SolidColorBrush(Color.FromRgb(0x2E, 0xC4, 0x8C));
     private string _lastUpdate = "—";
     private int _frameCount;
     private string _historyCount = "0";
-    private string _status = "等待 VisionMaster 内存帧";
+    private string _status = "等待选择总体模板和样本文件夹";
     private string _lastLiveVerdict = "待判定";
-    private string _lastLiveVerdictSubText = "等待 VM 发送内存帧";
+    private string _lastLiveVerdictSubText = "等待选择本地样本";
     private string _lastLiveDefectSummaryText = "等待缺陷明细";
     private Brush _lastLiveVerdictBrush =
         new SolidColorBrush(Color.FromRgb(0x6B, 0x77, 0x87));
@@ -69,17 +69,6 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             () => !_clearInProgress);
         ReturnLiveCommand = new RelayCommand(ReturnToLive);
         FitCommand = new RelayCommand(() => FitRequested?.Invoke());
-
-        _receiver.FrameReceived += ProcessFrameOnUiThreadAsync;
-        _receiver.StateChanged += state => Application.Current.Dispatcher.BeginInvoke(() =>
-        {
-            TcpState = state.Text;
-            TcpBrush = new SolidColorBrush(state.Error
-                ? Color.FromRgb(0xFF, 0x64, 0x6E)
-                : state.Connected
-                    ? Color.FromRgb(0x48, 0xD5, 0x97)
-                    : Color.FromRgb(0xF4, 0xB7, 0x42));
-        });
     }
 
     public ObservableCollection<HistoryRecord> HistoryRecords { get; } = [];
@@ -163,16 +152,16 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _verdictBrush, value);
     }
 
-    public string TcpState
+    public string InputModeState
     {
-        get => _tcpState;
-        private set => SetProperty(ref _tcpState, value);
+        get => _inputModeState;
+        private set => SetProperty(ref _inputModeState, value);
     }
 
-    public Brush TcpBrush
+    public Brush InputModeBrush
     {
-        get => _tcpBrush;
-        private set => SetProperty(ref _tcpBrush, value);
+        get => _inputModeBrush;
+        private set => SetProperty(ref _inputModeBrush, value);
     }
 
     public string LastUpdate
@@ -237,12 +226,14 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 
     public bool IsHistoryMode => _historyMode;
 
-    public string Endpoint => $"{_options.Host}:{_options.Port}";
+    public string InputModeDetail =>
+        "TCP 监听未启用 · 文件夹 / 相机接口 / 自研检测";
 
     public Task StartAsync()
     {
         RefreshHistory();
-        return _receiver.StartAsync(_options.Host, _options.Port);
+        Status = "本地输入模式已就绪；TCP 监听未启用";
+        return Task.CompletedTask;
     }
 
     /// <summary>接收控制端生成的内存帧，与 VM TCP 帧共用同一展示和历史链路。</summary>
@@ -569,7 +560,6 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        _receiver.Dispose();
         Controller.Dispose();
         _operationGate.Dispose();
     }

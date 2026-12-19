@@ -83,7 +83,10 @@ public partial class App : Application
     }
 }
 
-/// <summary>命令行设置。默认监听 VM 内存帧客户端连接的 127.0.0.1:5001。</summary>
+/// <summary>
+/// 命令行设置。默认工作台使用本地文件夹和自研后端，不启动 TCP 监听；
+/// Host/Port/PreferListen 仅为旧协议兼容与冒烟测试保留。
+/// </summary>
 public sealed record ViewerOptions
 {
     public string ImagesFolder { get; init; } = @"D:\GlueVM\results";

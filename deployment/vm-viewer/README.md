@@ -1,39 +1,34 @@
-# VM 结果查看器
+# GlueInspect 本地检测工作台
 
-> 状态：0.5.0。生产界面布局、左侧输入控制台、文件夹缩略图列表、单张/连续
-> 输入、自研后端调用和三图展示已接入；真实 VM 连续运行和真实相机尚未验收。
+> 状态：0.6.0。模板和样本文件夹选择、自研后端调用、三图展示和旧协议兼容
+> 冒烟测试通过；默认不启动 TCP 监听，真实相机尚未验收。
 
-Windows WPF 工作台，包含两条输入路径：
+Windows WPF 工作台默认使用本地输入路径：
 
-1. 接收 VisionMaster 发送的 GIFR v1 内存图像帧，只显示外部检测结果；
-2. 左侧控制台选择本地图片，通过可替换后端调用仓库内自研 Python 检测入口，
-   再把原图、检测叠加图和总体胶路图交给同一前端展示。
+1. 分别选择总体模板图片和样本文件夹；
+2. 通过可替换后端调用仓库内自研 Python 检测入口；
+3. 将原图、检测叠加图和总体胶路图交给同一前端展示。
+
+旧 VisionMaster GIFR v1 接收源码继续保留用于兼容测试，但不属于默认启动路径。
 
 ## 1. 数据链路
 
 ```text
-VisionMaster C# 脚本
-└── TCP 客户端 127.0.0.1:5001
-    └── GIFR v1：原图、卡尺图、OK/NG、缺陷
+总体模板图片 + 样本文件夹
+    └── 左侧输入控制台
+        ├── 路线 ID 校验
+        ├── 缩略图列表 / 单张 / 连续
+        └── 自研 Python 检测入口
+              ├── 原图
+              ├── 二值检测叠加图
+              └── 总体胶路质量图
                          │
-                         ├──────────────┐
-                         ▼              │
-左侧输入控制台                         ▼
-├── 打开文件夹并显示缩略图          WPF 工作台
-├── 单击一张图片                      ├── 四宫格三图显示
-├── 连续输入 / 停止                   ├── OK/NG 结果墙
-├── ICameraImageSource 接口预留       ├── 成功率和缺陷统计
-└── IInspectionBackend               └── NG 历史与回看
-    └── 自研 Python 检测入口
-        ├── 检测叠加图
-        ├── 总体胶路质量图
-        └── 判定与缺陷类型
-```
-
-默认监听地址：
-
-```text
-127.0.0.1:5001
+                         ▼
+                    WPF 工作台
+                      ├── 四宫格三图显示
+                      ├── OK/NG 结果墙
+                      ├── 成功率和缺陷统计
+                      └── NG 历史与回看
 ```
 
 默认 NG 历史目录：
@@ -75,8 +70,10 @@ D:\GlueVM\history
 
 ### 2.1 左侧输入控制
 
-- “打开图片文件夹”扫描当前目录中的 PNG/JPG/BMP/TIFF；若选择的是数据集
+- “选择总体模板”单独选择某套工程的 `template/route_reference.png`；
+- “选择样本文件夹”扫描当前目录中的 PNG/JPG/BMP/TIFF；若选择的是数据集
   根目录且顶层没有图片，会自动使用其 `frames` 子目录；
+- 模板路径随检测请求传给后端；模板与样本 `route_id` 不一致时明确拒绝；
 - 所有图片以缩略图列表显示，单击任意图片即调用检测后端；
 - “连续输入”按列表顺序逐张送入，间隔由界面中的毫秒值控制；
 - “停止连续”取消当前后端进程并停止后续输入；
@@ -94,14 +91,18 @@ D:\GlueVM\history
 `masks/glue` 的生成数据集，使用同 ID 真值掩膜验证边缘对算法，不冒充已完成
 真实分割模型推理。
 
+请求携带界面选择的 `TemplatePath`。后端会从模板图片目录或其上级目录查找
+`route.json`，并校验模板和样本的 `route_id`；不能跨工程混用。
+
 `ICameraImageSource` 已冻结相机接入契约，`CaptureAsync` 返回统一的
 `MemoryImage`。当前实现明确显示“尚未接入 SDK”。后续接入海康 MVS 时实现该
 接口，再由根目录图像源切换到相机图像源；在这之前不会显示伪造的相机在线
 状态。
 
-## 3. VM 侧要求
+## 3. 旧 VM 兼容链路
 
-VM 使用 TCP 客户端连接查看器：
+旧兼容代码使用 TCP 客户端连接 `MemoryFrameReceiver`。当前默认工作台不启动
+该接收器，因此仅保留参数和协议说明供历史方案迁移：
 
 | 参数 | 配置 |
 |---|---|
@@ -115,7 +116,7 @@ VM 的 `caliperImage` 必须订阅“图形收集后再由输出图像模块生�
 `OutputImage.OutImage`”，不能直接订阅图形收集模块。完整接线见
 [VisionMaster 内存图像帧传输](../../docs/algo/visionmaster-memory-frame.md)。
 
-## 4. 协议校验
+## 4. 旧协议校验
 
 查看器按 `GIFR v1` 校验：
 
@@ -187,14 +188,16 @@ deployment\vm-viewer\start-viewer.cmd
 `D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe`；该路径不存在时会使用 `PATH` 中的
 `dotnet.exe`。如果查看器已经运行，脚本只显示现有 PID，不会重复启动或关闭窗口。
 
-启动后可在左侧打开
-`outputs\synthetic\glue-route-local-v1\frames` 或数据集根目录。也可以传入初始
-文件夹：
+启动后先在左侧选择某套工程的
+`outputs\synthetic\glue-route-sample-sets-v2\<工程>\template\route_reference.png`，
+再选择同一工程下的 `clean`、`occasional` 或 `severe`。
+
+也可以传入初始样本文件夹：
 
 ```powershell
 $dotnet = "D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe"
 & $dotnet .\deployment\vm-viewer\src\GlueInspect.VmViewer\bin\Release\net10.0-windows\GlueInspect.VmViewer.dll `
-  --input-folder outputs\synthetic\glue-route-local-v1\frames
+  --input-folder outputs\synthetic\glue-route-sample-sets-v2\route-set-01\clean
 ```
 
 ```powershell
@@ -216,6 +219,7 @@ $dotnet = "D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe"
 - TCP 分包、粘包和连续两帧接收；
 - Mono8/RGB24 到 WPF 位图的内存像素转换；
 - 文件夹扫描、缩略图列表、单击调用和连续输入；
+- 总体模板选择、模板路径传递和不同 `route_id` 的拒绝校验；
 - 原图、叠加图、总体胶路图三图帧提交；
 - 相机接口未配置时显式拒绝采集；
 - 双图缩放和平移在开启时同步、关闭时独立，重新开启时以最后操作窗格为准；
@@ -237,13 +241,12 @@ Release 构建为 0 警告、0 错误。这里的通过只能证明源码链路�
 $dotnet = "D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe"
 & $dotnet .\deployment\vm-viewer\src\GlueInspect.VmViewer\bin\Release\net10.0-windows\GlueInspect.VmViewer.dll `
   --screenshot outputs\viewer-ui\production-dashboard.png `
-  --port 0 `
   --verdict "OK,OK,NG,OK,NG,NG"
 ```
 
 ## 7. 当前边界
 
-- 默认入口只监听内存帧 `127.0.0.1:5001`；
+- 默认入口使用本地模板/文件夹/自研后端，不启动任何 TCP 监听；
 - 界面顶部“双图同步”默认开启；关闭后可分别缩放和拖动两张图；
 - 结果墙和统计按查看器进程累计，尚未接入工件开始、结束和确认后清零；
 - 外部 GIFR v1 仍没有第三张总体胶路图；第三张图只随本地控制帧进入；

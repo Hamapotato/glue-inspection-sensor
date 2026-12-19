@@ -41,7 +41,7 @@
                                    Style="{StaticResource Hint}" HorizontalAlignment="Right" />
                     </DockPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                        <TextBlock Text="GIFR v1 / 本地控制帧" Foreground="#75DDF7"
+                        <TextBlock Text="本地模板 / 样本文件夹 / 自研后端" Foreground="#75DDF7"
                                    FontSize="12" FontWeight="SemiBold" />
                         <TextBlock Text="  ·  OK 不落盘  ·  NG 保存图像与结果  ·  "
                                    Style="{StaticResource Hint}" />
@@ -61,16 +61,16 @@
                                   ToolTip="开启时，原图与处理图的缩放比例和拖动位置保持同步。" />
                     </Border>
                     <StackPanel>
-                        <Border Background="{Binding TcpBrush}" CornerRadius="14"
+                        <Border Background="{Binding InputModeBrush}" CornerRadius="14"
                                 Padding="12,6" MinWidth="166">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                 <Ellipse Width="7" Height="7" Fill="White"
                                          Opacity="0.9" Margin="0,0,7,0" />
-                                <TextBlock Text="{Binding TcpState}" Foreground="White"
+                                <TextBlock Text="{Binding InputModeState}" Foreground="White"
                                            FontSize="12" FontWeight="SemiBold" />
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="{Binding Endpoint, StringFormat=TCP · {0}}"
+                        <TextBlock Text="{Binding InputModeDetail}"
                                    Style="{StaticResource Hint}"
                                    HorizontalAlignment="Center" Margin="0,3,0,0" />
                     </StackPanel>
@@ -168,15 +168,39 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Button Content="打开图片文件夹"
-                                Command="{Binding Controller.OpenFolderCommand}"
-                                Style="{StaticResource PrimaryButton}"
-                                Padding="10,8" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Content="选择总体模板"
+                                    Command="{Binding Controller.SelectTemplateCommand}"
+                                    Style="{StaticResource PrimaryButton}"
+                                    Padding="8,8" />
+                            <Button Grid.Column="2" Content="选择样本文件夹"
+                                    Command="{Binding Controller.OpenFolderCommand}"
+                                    Style="{StaticResource ToolButton}"
+                                    Padding="8,8" />
+                        </Grid>
 
                         <Border Grid.Row="1" Background="#0E141C"
                                 BorderBrush="#273340" BorderThickness="1"
-                                CornerRadius="7" Padding="9,7" Margin="0,8,0,0">
+                                CornerRadius="7" Padding="9,7" Margin="0,8,0,0"
+                                MaxHeight="150">
                             <StackPanel>
+                                <TextBlock Text="{Binding Controller.TemplateName}"
+                                           Foreground="#75DDF7" FontSize="12"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Controller.TemplatePath}"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="10" Margin="0,2,0,0"
+                                           TextWrapping="Wrap" MaxHeight="32" />
+                                <TextBlock Text="{Binding Controller.TemplateStatus}"
+                                           Foreground="#A8B3C1" FontSize="10"
+                                           TextWrapping="Wrap" Margin="0,3,0,6" />
+                                <Border Height="1" Background="#273340"
+                                        Margin="0,0,0,6" />
                                 <TextBlock Text="{Binding Controller.FolderSummary}"
                                            Foreground="#DDE6F0" FontSize="12"
                                            FontWeight="SemiBold" />

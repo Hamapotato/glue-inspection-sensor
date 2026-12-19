@@ -23,6 +23,10 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     private SampleImageItem? _selectedImage;
     private string _folderPath = "尚未选择图像文件夹";
     private string _folderSummary = "打开包含 PNG/JPG 等图像的目录";
+    private string _templatePath = "尚未选择总体模板";
+    private string _templateName = "未选择模板";
+    private string _templateStatus = "可先选择模板图片，再选择样本文件夹";
+    private string? _templateSelectionPath;
     private string _status = "等待选择输入文件夹";
     private string _selectedResult = "选择一张图片开始检测";
     private string _progressText = "0 / 0";
@@ -46,6 +50,9 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         _submitFrame = submitFrame;
         _cameraSource = cameraSource ?? new NotConfiguredCameraImageSource();
 
+        SelectTemplateCommand = new RelayCommand(
+            SelectTemplate,
+            () => !IsBusy && !IsContinuous);
         OpenFolderCommand = new RelayCommand(
             OpenFolder,
             () => !IsBusy && !IsContinuous);
@@ -64,6 +71,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<SampleImageItem> Images { get; } = [];
 
+    public RelayCommand SelectTemplateCommand { get; }
     public RelayCommand OpenFolderCommand { get; }
     public RelayCommand InspectCurrentCommand { get; }
     public RelayCommand StartContinuousCommand { get; }
@@ -109,6 +117,27 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         get => _folderPath;
         private set => SetProperty(ref _folderPath, value);
     }
+
+    public string TemplatePath
+    {
+        get => _templatePath;
+        private set => SetProperty(ref _templatePath, value);
+    }
+
+    public string TemplateName
+    {
+        get => _templateName;
+        private set => SetProperty(ref _templateName, value);
+    }
+
+    public string TemplateStatus
+    {
+        get => _templateStatus;
+        private set => SetProperty(ref _templateStatus, value);
+    }
+
+    public bool HasTemplate =>
+        !string.IsNullOrWhiteSpace(_templateSelectionPath);
 
     public string FolderSummary
     {
@@ -224,6 +253,27 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         RefreshCommands();
     }
 
+    /// <summary>
+    /// 选择总体模板图片。模板与样本的 route_id 一致性由检测后端在运行前校验。
+    /// </summary>
+    public Task LoadTemplateAsync(string imagePath)
+    {
+        var fullPath = Path.GetFullPath(imagePath);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("总体模板图片不存在。", fullPath);
+        if (!FolderImageCatalog.IsSupportedImage(fullPath))
+            throw new NotSupportedException("总体模板只支持 PNG/JPG/BMP/TIFF 图像。");
+
+        _templateSelectionPath = fullPath;
+        TemplatePath = fullPath;
+        TemplateName = $"总体模板 · {Path.GetFileName(fullPath)}";
+        TemplateStatus =
+            "已选择；检测时会与样本 route.json 校验，路线不一致将拒绝运行";
+        RaisePropertyChanged(nameof(HasTemplate));
+        RefreshCommands();
+        return Task.CompletedTask;
+    }
+
     public async Task InspectImageAsync(SampleImageItem item)
     {
         CancelContinuous();
@@ -245,6 +295,32 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         if (dialog.ShowDialog() != true)
             return;
         _ = LoadFolderSafelyAsync(dialog.FolderName);
+    }
+
+    private void SelectTemplate()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择总体胶路模板图片",
+            Filter =
+                "图像文件|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|"
+                + "所有文件|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+            InitialDirectory = Directory.Exists(FolderPath)
+                ? FolderPath
+                : _options.WorkspaceRoot ?? Directory.GetCurrentDirectory(),
+        };
+        if (dialog.ShowDialog() != true)
+            return;
+        try
+        {
+            _ = LoadTemplateAsync(dialog.FileName);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"选择总体模板失败：{ex.Message}";
+        }
     }
 
     private async Task LoadFolderSafelyAsync(string folder)
@@ -280,7 +356,10 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         try
         {
             var result = await _backend.InspectAsync(
-                new InspectionBackendRequest(item.FileName, item.FullPath),
+                new InspectionBackendRequest(
+                    item.FileName,
+                    item.FullPath,
+                    TemplatePath: _templateSelectionPath),
                 _options.ControllerOutputFolder,
                 cancellationToken);
             var original = MemoryImageFileLoader.Load(item.FullPath);
@@ -410,6 +489,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
 
     private void RefreshCommands()
     {
+        SelectTemplateCommand.Refresh();
         OpenFolderCommand.Refresh();
         InspectCurrentCommand.Refresh();
         StartContinuousCommand.Refresh();

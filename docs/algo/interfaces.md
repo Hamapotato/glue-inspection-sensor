@@ -181,7 +181,40 @@ route_local_dataset:
 `source=synthetic`、`acceptance_eligible=false` 和
 `model_validation_status=not_run`。
 
-### 5.3 自研理论轨迹卡尺配置
+可选 `scenario_sequence` 用于显式规定样本场景顺序；配置后生成器不再按场景
+集中生成，而是按序列交错出图，并按全局样本序号在 `camera.s_min` 与
+`camera.s_max` 内均匀选择拍摄位置。`bend_interval_span_s` 可为弯曲样本单独
+指定缺陷弧长跨度，避免把较缓的位置偏差生成成尖锐断口。
+
+### 5.3 多样本集三档数据配置
+
+```yaml
+route_sample_sets:
+  version: glue-route-sample-sets-v2
+  seed: 20261220
+  tier_order: [clean, occasional, severe]
+  dataset_overrides: {}
+  tiers:
+    clean:
+      scenario_sequence: [normal, normal]
+    occasional:
+      scenario_sequence: [normal, break]
+    severe:
+      scenario_sequence: [wide, narrow]
+  sets:
+    - sample_set_id: route-set-01
+      display_name: 单波平稳胶路
+      route_id: route-set-01
+      seed: 20261220
+      dataset_overrides: {}
+```
+
+生成器将基础 `route_local_dataset`、共享覆盖项、样本集覆盖项和档位序列逐层
+合并。每个样本集有一条不同总体模板，三档共用同一 `route_id`、`route.json`
+和模板图；每档仍是独立自包含的局部检测数据集。完整配置见
+[总体胶路三档样本集设计](route-sample-sets.md)。
+
+### 5.4 自研理论轨迹卡尺配置
 
 `route_inspection` 控制理论卡尺、受限位姿和缺陷判定：
 
@@ -227,9 +260,11 @@ route_inspection:
 
 ### 7.1 内存图像帧 v1（发送端和查看器源码均已接入）
 
-正式目标链路为 VM C# 脚本客户端 -> 查看器 TCP 监听端，默认使用
+外部 VM 兼容链路为 VM C# 脚本客户端 -> `MemoryFrameReceiver`，使用
 `127.0.0.1:5001`。每帧在一个二进制包中同时发送两张图片和检测结果，不再
-使用图片目录或文件时间戳绑定。完整协议、脚本变量和 VM 接线见
+使用图片目录或文件时间戳绑定。当前自有工作台默认入口使用本地文件夹和
+自研后端，**不会启动该监听**；接收器源码和协议测试仅为旧 VM 兼容保留。
+完整协议、脚本变量和 VM 接线见
 [VisionMaster 内存图像帧传输](visionmaster-memory-frame.md)。
 
 固定帧头为 72 字节、所有整数使用小端序。关键字段：
@@ -251,11 +286,11 @@ route_inspection:
 只有 `verdict=NG` 时把原图、卡尺图和 `record.json` 写入缺陷历史目录。OK 帧
 不得逐帧创建图片或历史目录。
 
-当前状态：正式 `solution/glue_m06_inspection_v1.sol` 已包含
+VM 兼容状态：`solution/glue_m06_inspection_v1.sol` 已包含
 `scripts/VmFrameSender.cs` 对应的脚本模块、图形输出和 TCP 接线。脚本已按
 VM 4.4 脚本 API 编译验证；查看器源码已实现同一协议的 TCP 流拆帧、
-Mono8/RGB24 内存解码、双图显示和 NG-only 原子保存。从正式方案连续运行与
-产线节拍仍需按 M-49 验证。
+Mono8/RGB24 内存解码、双图显示和 NG-only 原子保存。该兼容接收器当前不由
+默认工作台启动；从正式方案连续运行与产线节拍仍需按 M-49 验证。
 
 ### 7.2 旧目录与文本通道（兼容保留）
 
@@ -360,14 +395,30 @@ public interface ICameraImageSource : IAsyncDisposable
 }
 ```
 
+单帧请求通过 `TemplatePath` 携带界面选择的总体模板图片：
+
+```csharp
+public sealed record InspectionBackendRequest(
+    string DisplayName,
+    string? ImagePath,
+    MemoryImage? CameraImage = null,
+    string? TemplatePath = null);
+```
+
 当前实现：
 
 - `PythonRouteInspectionBackend` 调用 `scripts/inspect_route_frame.py`；
 - 文件夹输入支持 PNG/JPG/BMP/TIFF 列表、单张点击和连续输入；
+- 界面可单独选择总体模板图片；Python 后端要求模板附近存在 `route.json`，
+  并强制校验模板 `route_id` 与样本 `route_id` 一致，拒绝混用不同模板；
 - `NotConfiguredCameraImageSource` 明确报告相机 SDK 尚未配置，不报告虚假在线；
 - 单帧结果统一携带 `original`、`caliper/overlay` 和可选 `route_map` 三张内存图；
 - 总体胶路图由理论路线、当前卡尺范围和缺陷 `s_start/s_end` 绘制；
 - NG 历史在存在第三张图时额外保存 `route-map.png`。
+
+当前默认工作台只使用本地文件夹/相机接口/自研后端链路，启动时不监听
+`127.0.0.1:5001`。`MemoryFrameReceiver`、`TcpResultReceiver` 和旧命令行参数
+作为历史兼容源码保留，不代表默认入口仍在启用 TCP。
 
 当前 Python 后端只接受生成数据集中的局部图，并从同 ID `labels` 和
 `masks/glue` 读取相机变换与真值分割掩膜。任意实拍目录或相机 `MemoryImage`

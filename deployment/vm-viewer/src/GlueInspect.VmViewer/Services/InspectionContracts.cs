@@ -6,7 +6,8 @@ namespace GlueInspect.VmViewer.Services;
 public sealed record InspectionBackendRequest(
     string DisplayName,
     string? ImagePath,
-    MemoryImage? CameraImage = null);
+    MemoryImage? CameraImage = null,
+    string? TemplatePath = null);
 
 /// <summary>自研检测后端的统一输出，不绑定 Python 或特定相机 SDK。</summary>
 public sealed record InspectionBackendResult(
