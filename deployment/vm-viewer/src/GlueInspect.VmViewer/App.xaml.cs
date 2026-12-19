@@ -34,6 +34,13 @@ public partial class App : Application
         {
             _viewModel.Controller.ShowCameraPanelCommand.Execute(null);
         }
+        else if (string.Equals(
+                     options.InitialPanel,
+                     "backend-settings",
+                     StringComparison.OrdinalIgnoreCase))
+        {
+            _viewModel.BackendSettings.OpenCommand.Execute(null);
+        }
 
         if (options.ScreenshotPath is null)
         {
@@ -115,6 +122,7 @@ public sealed record ViewerOptions
     public string? InitialPanel { get; init; }
     public int CameraDevice { get; init; }
     public double CameraFramesPerSecond { get; init; } = 10.0;
+    public int CameraLineSampleMilliseconds { get; init; } = 20;
     public double? CameraExposureMicroseconds { get; init; }
     public double? CameraGainDb { get; init; }
     public string? CameraSdkPath { get; init; }
@@ -157,6 +165,12 @@ public sealed record ViewerOptions
         {
             cameraFps = Math.Clamp(parsedFps, 0.1, 500.0);
         }
+        var cameraLineSampleMs = 20;
+        if (map.TryGetValue("camera-line-sample-ms", out var lineSampleText)
+            && int.TryParse(lineSampleText, out var parsedLineSampleMs))
+        {
+            cameraLineSampleMs = Math.Clamp(parsedLineSampleMs, 5, 1000);
+        }
         double? cameraExposure = null;
         if (map.TryGetValue("camera-exposure-us", out var exposureText)
             && double.TryParse(
@@ -198,6 +212,7 @@ public sealed record ViewerOptions
             InitialPanel = map.GetValueOrDefault("initial-panel"),
             CameraDevice = cameraDevice,
             CameraFramesPerSecond = cameraFps,
+            CameraLineSampleMilliseconds = cameraLineSampleMs,
             CameraExposureMicroseconds = cameraExposure,
             CameraGainDb = cameraGain,
             CameraSdkPath = map.GetValueOrDefault("camera-sdk"),

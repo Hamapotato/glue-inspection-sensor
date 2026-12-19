@@ -51,6 +51,12 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="后台参数"
+                            Command="{Binding BackendSettings.OpenCommand}"
+                            Style="{StaticResource PrimaryButton}"
+                            Padding="13,7" Margin="0,0,10,0"
+                            ToolTip="进入模型路径与边缘对检测参数后台页面"
+                            AutomationProperties.Name="进入后台参数页面" />
                     <Border Background="{StaticResource PanelRaisedBrush}"
                             BorderBrush="{StaticResource LineBrush}"
                             BorderThickness="1" CornerRadius="8"
@@ -489,10 +495,13 @@
                                                Style="{StaticResource Hint}"
                                                FontSize="10" TextWrapping="Wrap"
                                                Margin="0,4,0,7" />
-                                    <Button Content="{Binding CameraControl.ExternalEdgeText}"
-                                            Command="{Binding CameraControl.ToggleExternalEdgeCommand}"
-                                            Style="{StaticResource ToolButton}"
-                                            Padding="7,7" />
+                                    <Border Background="#111920"
+                                            BorderBrush="#2E7894" BorderThickness="1"
+                                            CornerRadius="5" Padding="8,7">
+                                        <TextBlock Text="{Binding CameraControl.ExternalActivationText}"
+                                                   Foreground="#75DDF7" FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </Border>
                                     <Grid Margin="0,7,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -513,6 +522,70 @@
                                                Style="{StaticResource Hint}"
                                                FontSize="10" TextWrapping="Wrap"
                                                Margin="0,7,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#0E141C"
+                                    BorderBrush="#273340" BorderThickness="1"
+                                    CornerRadius="7" Padding="9,8"
+                                    Margin="0,8,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="GPIO1 / GND 数字波形"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="显示相机 LineStatus 识别到的逻辑高/低和时间戳，不是万用表或 ADC 实测电压。"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,7" />
+                                    <Grid Margin="0,0,0,7">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Background="#111920"
+                                                BorderBrush="#2E7894"
+                                                BorderThickness="1"
+                                                CornerRadius="5" Padding="7,6">
+                                            <TextBlock Text="选择：GPIO1（Line2 / pin 3）"
+                                                       Foreground="#75DDF7"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding CameraControl.CurrentLineStateText}"
+                                                   Foreground="{Binding CameraControl.CurrentLineStateBrush}"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="10"
+                                                   FontWeight="SemiBold"
+                                                   Margin="8,0,0,0" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding CameraControl.LineStatisticsText}"
+                                               Foreground="#E8EDF4"
+                                               FontSize="10"
+                                               Margin="0,6,0,0" />
+                                    <TextBlock Text="{Binding CameraControl.LineLastChangeText}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10"
+                                               Margin="0,3,0,0" />
+                                    <Grid Margin="0,7,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Content="打开波形监测"
+                                                Command="{Binding CameraControl.StartLineMonitorCommand}"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Padding="7,8" />
+                                        <Button Grid.Column="2"
+                                                Content="关闭波形监测"
+                                                Command="{Binding CameraControl.StopLineMonitorCommand}"
+                                                Style="{StaticResource ToolButton}"
+                                                Padding="7,8" />
+                                    </Grid>
+                                    <TextBlock Text="监测与工控机上升沿接收共用同一个 MVS 进程，可同时运行；电脑拍摄或连续取景前需先关闭监测。"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,6,0,0" />
                                 </StackPanel>
                             </Border>
 
@@ -681,11 +754,50 @@
                     </Grid>
                 </Border>
 
-                <!-- 左下：按老师要求暂时空置 -->
-                <Border x:Name="ReservedViewport"
+                <!-- 左下：GPIO1/Line2 数字状态实时波形 -->
+                <Border x:Name="GpioWaveformViewport"
                         Grid.Row="2" Grid.Column="0"
                         Style="{StaticResource Card}"
-                        AutomationProperties.Name="预留空置区域" />
+                        AutomationProperties.Name="GPIO1与GND数字状态波形">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="44" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="30" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="14,0,10,0" LastChildFill="False">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="GPIO1 / GND 数字波形"
+                                           Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="GPIO1 = Line2 / pin 3 · 相机 LineStatus 逻辑状态，非实测电压"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="10" Margin="0,1,0,0" />
+                            </StackPanel>
+                            <TextBlock DockPanel.Dock="Right"
+                                       Text="{Binding CameraControl.CurrentLineStateText}"
+                                       Foreground="{Binding CameraControl.CurrentLineStateBrush}"
+                                       VerticalAlignment="Center"
+                                       FontSize="11" FontWeight="SemiBold" />
+                        </DockPanel>
+                        <Border Grid.Row="1" Margin="8,0"
+                                Background="#090E14"
+                                CornerRadius="8" ClipToBounds="True">
+                            <controls:DigitalWaveformControl
+                                Samples="{Binding CameraControl.LineSamples}" />
+                        </Border>
+                        <DockPanel Grid.Row="2" Margin="14,0">
+                            <TextBlock Text="{Binding CameraControl.LineStatisticsText}"
+                                       Foreground="#E8EDF4"
+                                       FontSize="10"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CameraControl.LineLastChangeText}"
+                                       Style="{StaticResource Hint}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                    </Grid>
+                </Border>
 
                 <!-- 右下：总体胶路质量图 -->
                 <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Card}">
@@ -893,18 +1005,21 @@
                                     <TextBlock Text="OK" Foreground="#55D6A5"
                                                FontSize="11" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding OkCount}"
+                                               Foreground="White"
                                                FontSize="18" FontWeight="SemiBold" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <TextBlock Text="NG" Foreground="#FF7786"
                                                FontSize="11" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding NgCount}"
+                                               Foreground="White"
                                                FontSize="18" FontWeight="SemiBold" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="3" VerticalAlignment="Center">
                                     <TextBlock Text="未知" Foreground="#F4B742"
                                                FontSize="11" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding UnknownCount}"
+                                               Foreground="White"
                                                FontSize="18" FontWeight="SemiBold" />
                                 </StackPanel>
                             </Grid>
@@ -1115,5 +1230,299 @@
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
         </Border>
+
+        <!-- 独立后台参数页：从顶部“后台参数”按钮整页切换进入 -->
+        <Grid Grid.RowSpan="3"
+              Panel.ZIndex="50"
+              Background="{StaticResource AppBgBrush}"
+              AutomationProperties.Name="后台参数页面">
+            <Grid.Style>
+                <Style TargetType="Grid">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding BackendSettings.IsOpen}"
+                                     Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Grid.Style>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="86" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="52" />
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0"
+                    Background="#10161E"
+                    BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="0,0,0,1">
+                <Grid Margin="24,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Content="返回工作台"
+                            Command="{Binding BackendSettings.CloseCommand}"
+                            Style="{StaticResource ToolButton}"
+                            Padding="14,8"
+                            VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1"
+                                Margin="20,11,20,9">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="后台参数控制"
+                                       Style="{StaticResource Title}" />
+                            <Border Background="#173847"
+                                    BorderBrush="#2E7894"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="9,3"
+                                    Margin="12,3,0,0"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="模型路径 · 边缘对检测"
+                                           Foreground="#75DDF7"
+                                           FontSize="11"
+                                           FontWeight="SemiBold" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="默认值来自 configs/default.yaml；未调整时保持配置初始值，保存后应用到后续检测请求。"
+                                   Style="{StaticResource Hint}"
+                                   Margin="0,5,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Button Content="恢复初始值"
+                                Command="{Binding BackendSettings.RestoreDefaultsCommand}"
+                                Style="{StaticResource ToolButton}"
+                                Padding="13,8"
+                                Margin="0,0,8,0" />
+                        <Button Content="保存并应用"
+                                Command="{Binding BackendSettings.SaveCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Padding="16,8" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ScrollViewer Grid.Row="1"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel MaxWidth="1560"
+                            HorizontalAlignment="Center"
+                            Margin="26,20,26,28">
+                    <Border Style="{StaticResource Card}"
+                            Padding="18,16">
+                        <StackPanel>
+                            <TextBlock Text="模型文件"
+                                       Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="默认使用 BF2-F491 V2 模型，也可修改为其他模型文件。未修改模型路径时，保存参数会继续保留默认或上次使用的路径。"
+                                       Style="{StaticResource Hint}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,10" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding BackendSettings.ModelPath, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource PathBox}"
+                                         AutomationProperties.Name="分割模型路径" />
+                                <Button Grid.Column="1"
+                                        Content="浏览模型"
+                                        Command="{Binding BackendSettings.BrowseModelPathCommand}"
+                                        Style="{StaticResource ToolButton}"
+                                        Padding="13,7"
+                                        Margin="8,0,0,0" />
+                                <Button Grid.Column="2"
+                                        Content="恢复默认模型"
+                                        Command="{Binding BackendSettings.RestoreDefaultModelPathCommand}"
+                                        Style="{StaticResource ToolButton}"
+                                        Padding="13,7"
+                                        Margin="8,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="{Binding BackendSettings.ModelPathStatus}"
+                                       Foreground="#75DDF7"
+                                       FontSize="11"
+                                       Margin="0,8,0,0" />
+                            <Border Background="#201B10"
+                                    BorderBrush="#6B5424"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="10,8"
+                                    Margin="0,9,0,0">
+                                <TextBlock Text="当前本地检测演示仍使用数据集真值掩膜执行边缘对量测。模型路径会保存并传给后端；真实分割推理适配器接入前，结果不会宣称已加载该模型。"
+                                           Foreground="#F4C96B"
+                                           FontSize="11"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}"
+                            Padding="18,15"
+                            Margin="0,12,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox IsChecked="{Binding BackendSettings.PoseCorrectionEnabled}"
+                                      VerticalAlignment="Top"
+                                      Margin="0,2,12,0" />
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="启用受限刚体位姿修正"
+                                           Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="启用后允许在机械范围内修正平移和旋转；关闭时仅按名义投影量测。最大平移、旋转角和内点门槛在下方“受限刚体位姿修正”组内调整。"
+                                           Style="{StaticResource Hint}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <ItemsControl ItemsSource="{Binding BackendSettings.Groups}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource Card}"
+                                        Padding="18,16"
+                                        Margin="0,12,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}"
+                                                   Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="{Binding Description}"
+                                                   Style="{StaticResource Hint}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,10" />
+                                        <ItemsControl ItemsSource="{Binding Parameters}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Width="468"
+                                                            Background="#0E141C"
+                                                            BorderBrush="#263341"
+                                                            BorderThickness="1"
+                                                            CornerRadius="7"
+                                                            Padding="13,11"
+                                                            Margin="0,0,12,12">
+                                                        <StackPanel>
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBlock Text="{Binding Label}"
+                                                                           Foreground="#FFFFFF"
+                                                                           FontSize="13"
+                                                                           FontWeight="SemiBold" />
+                                                                <TextBlock Grid.Column="1"
+                                                                           Text="{Binding Unit}"
+                                                                           Foreground="#75DDF7"
+                                                                           FontSize="11"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="8,0,0,0" />
+                                                            </Grid>
+                                                            <TextBlock Text="{Binding Description}"
+                                                                       Style="{StaticResource Hint}"
+                                                                       FontSize="11"
+                                                                       TextWrapping="Wrap"
+                                                                       MinHeight="34"
+                                                                       Margin="0,5,0,8" />
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <TextBox Text="{Binding EditValue, UpdateSourceTrigger=PropertyChanged}"
+                                                                         Style="{StaticResource PathBox}"
+                                                                         FontSize="13"
+                                                                         FontWeight="SemiBold" />
+                                                                <TextBlock Grid.Column="1"
+                                                                           Text="已修改"
+                                                                           Foreground="#F4B742"
+                                                                           FontSize="10"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="8,0,0,0">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Visibility"
+                                                                                    Value="Collapsed" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsModified}"
+                                                                                             Value="True">
+                                                                                    <Setter Property="Visibility"
+                                                                                            Value="Visible" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </Grid>
+                                                            <TextBlock Text="{Binding ValidationError}"
+                                                                       Foreground="#FF7786"
+                                                                       FontSize="11"
+                                                                       Margin="0,4,0,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Visibility"
+                                                                                Value="Collapsed" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HasValidationError}"
+                                                                                         Value="True">
+                                                                                <Setter Property="Visibility"
+                                                                                        Value="Visible" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <DockPanel Margin="0,7,0,0">
+                                                                <TextBlock Text="{Binding DefaultText}"
+                                                                           Style="{StaticResource Hint}"
+                                                                           FontSize="10" />
+                                                                <TextBlock DockPanel.Dock="Right"
+                                                                           Text="{Binding ConfigKey}"
+                                                                           Style="{StaticResource Hint}"
+                                                                           FontSize="9"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           MaxWidth="230"
+                                                                           ToolTip="{Binding ConfigKey}" />
+                                                            </DockPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="2"
+                    Background="#080C11"
+                    BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="0,1,0,0">
+                <Grid Margin="20,0">
+                    <TextBlock Text="{Binding BackendSettings.Status}"
+                               Foreground="#E8EDF4"
+                               VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding BackendSettings.SettingsPath, StringFormat=本机配置文件：{0}}"
+                               Style="{StaticResource Hint}"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
+                               MaxWidth="760" />
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

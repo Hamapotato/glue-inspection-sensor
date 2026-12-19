@@ -31,6 +31,7 @@
 | `algo/edge_pair.py` | 亚像素剖面采样、边缘对、连续性、位姿和缺陷判定 |
 | `algo/route_pipeline.py` | 通过 `GlueSegmenter` 注入分割结果并执行单帧流水线 |
 | `algo/route_visualize.py` | 以处理后二值掩膜为底图绘制卡尺、左右边缘、中点和缺陷区间 |
+| `algo/backend_settings.py` | 定义后台参数中文名称、输入约束，校验并合并后台 JSON 覆盖 |
 
 ## 3. 生成数据
 
@@ -128,6 +129,29 @@ INVALID_MEASUREMENT
 ```
 
 定位或测量无效不会默认 OK。
+
+### 4.5 后台参数覆盖
+
+工作台主页面只保留“后台参数”入口，点击后整页切换到独立参数页。该页集中管理
+分割模型路径、受限刚体位姿修正开关和四组边缘对参数：
+
+- 卡尺与边缘对搜索；
+- 受限刚体位姿修正；
+- 边缘对候选代价；
+- 缺陷判定与 NG 阈值。
+
+字段定义由 `scripts/backend_settings.py --schema` 从 `configs/default.yaml`
+动态读取，WPF 不另存业务默认值。模型路径默认指向仓库内 BF2-F491 V2 正式
+模型；上次保存的非空路径优先，未重新选择模型时保存其他参数会保留上次使用
+的路径。用户未修改其他字段时保持配置初始值；保存后写入当前用户的
+`%LOCALAPPDATA%\GlueInspect\backend-settings.json`。
+
+每次检测通过 `scripts/inspect_route_frame.py --settings-json` 传入该文件。
+Python 后端会重新检查字段、数值范围和宽度上下限关系，再合并到默认配置并用于
+实际边缘对量测；检测结果同时记录实际 `route_inspection` 参数、模型路径和模型
+加载状态。当前本地后端仍使用数据集真值掩膜，未接入真实分割模型加载器，因此
+配置模型路径后明确返回 `dataset_truth_mask_used_model_not_loaded`，不会宣称模型
+已经参与推理。
 
 ## 5. 合成评测
 

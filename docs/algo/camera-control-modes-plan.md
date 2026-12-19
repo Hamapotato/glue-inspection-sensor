@@ -16,7 +16,8 @@
      结果墙和成功率。
 2. **工控机模式**
    - 程序配置相机为外部触发，启动取流后只等待接收；
-   - 工控机或 PLC 通过 `Line2` 的有效边沿触发一帧；
+   - 工控机或 PLC 每次将 `Line2` 从低拉高时产生一帧；
+   - 接收线程在一次采集会话内持续等待并读取相机返回的帧；
    - 收到的图像以 `MemoryImage` 进入检测队列，不先保存为输入文件；
    - 检测结果显示在原图、结果墙、统计和 NG 历史链路中。
 
@@ -33,7 +34,7 @@
 | `TriggerSelector` | `FrameBurstStart` |
 | `TriggerMode` | `On` |
 | `TriggerSource` | `Line2` |
-| `TriggerActivation` | 默认 `RisingEdge`，界面可切换 `FallingEdge` |
+| `TriggerActivation` | `RisingEdge` |
 | `TriggerCacheEnable` | `False` |
 | `AcquisitionBurstFrameCount` | `1` |
 | `TriggerDelay` | `0 us` |
@@ -87,7 +88,7 @@ b"GLUE" | width:u32 | height:u32 | length:u32 | Mono8[length]
 - “拍摄一帧”；
 - “开始连续拍摄 / 停止连续拍摄”；
 - “开始等待工控机触发 / 停止接收”；
-- PNP 上升沿、NPN 下降沿选择；
+- 固定的 `Line2 上升沿（RisingEdge）`触发方式提示；
 - 采集帧数、尺寸、像素格式和最近错误。
 
 状态发送给 `MemoryMainViewModel` 时分两条路径：
@@ -108,7 +109,7 @@ GLUE 帧
 ### 4.2 工控机检测路径
 
 ```text
-Line2 外部触发
+Line2 上升沿触发
   -> GLUE 帧
   -> MemoryImage
   -> 有界内存队列
@@ -147,7 +148,7 @@ Line2 外部触发
 
 - [x] Python 适配器能枚举相机并报告型号、序列号和数量；
 - [x] 软件触发、连续和工控机三种模式的 SDK 参数配置通过伪设备测试；
-- [x] 工控机模式只配置 `Line2 + On + 边沿`，程序自身不发送软件触发；
+- [x] 工控机模式只配置 `Line2 + On + RisingEdge`，程序自身不发送软件触发；
 - [x] WPF 能解析 GLUE 帧并转换为 `MemoryImage`；
 - [x] 电脑模式使用独立预览入口，不调用检测后端；
 - [x] 工控机模式的每帧进入内存队列并调用 `CameraImage` 检测入口；
@@ -158,7 +159,7 @@ Line2 外部触发
 
 - [ ] 单次软件触发收到 1 帧；
 - [ ] 连续模式能显示并停止，停止后设备可再次打开；
-- [ ] 工控机单脉冲收到 1 帧、N 个脉冲收到 N 帧；
+- [ ] 静止低/高电平时不产帧，每次 Line2 上升沿恰好产生一帧；
 - [ ] 工控机模式收到的每帧均进入检测入口；
 - [ ] 模式切换、异常退出和程序关闭后设备均被释放；
-- 物理脉冲、公共地和边沿设置与对接文档一致。
+- 高有效 PNP、公共地和 `RisingEdge` 设置与对接文档一致。

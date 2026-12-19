@@ -23,6 +23,7 @@ $viewerDll = Join-Path $viewerBin "GlueInspect.VmViewer.dll"
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) (
     "GlueInspect.VmViewer.UiTest-" + [Guid]::NewGuid().ToString("N"))
 $screenshot = Join-Path $tempRoot "dashboard.png"
+$settingsScreenshot = Join-Path $tempRoot "backend-settings.png"
 $history = Join-Path $tempRoot "history"
 $process = $null
 
@@ -59,6 +60,36 @@ try {
     $screenshotFile = Get-Item -LiteralPath $screenshot -ErrorAction SilentlyContinue
     if ($null -eq $screenshotFile -or $screenshotFile.Length -lt 10000) {
         throw "Viewer window screenshot was not created correctly"
+    }
+
+    $settingsStartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $settingsStartInfo.FileName = $Dotnet
+    $settingsStartInfo.UseShellExecute = $false
+    $settingsStartInfo.CreateNoWindow = $true
+    $settingsStartInfo.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+    foreach ($argument in @(
+        $viewerDll,
+        "--screenshot", $settingsScreenshot,
+        "--history", $history,
+        "--initial-panel", "backend-settings",
+        "--screenshot-delay-ms", "800"
+    )) {
+        $settingsStartInfo.ArgumentList.Add($argument)
+    }
+
+    $process = [System.Diagnostics.Process]::Start($settingsStartInfo)
+    if (-not $process.WaitForExit(15000)) {
+        $process.Kill($true)
+        throw "Backend settings page screenshot timed out"
+    }
+    if ($process.ExitCode -ne 0) {
+        throw "Backend settings page failed with exit code $($process.ExitCode)"
+    }
+    $settingsScreenshotFile = Get-Item `
+        -LiteralPath $settingsScreenshot `
+        -ErrorAction SilentlyContinue
+    if ($null -eq $settingsScreenshotFile -or $settingsScreenshotFile.Length -lt 10000) {
+        throw "Backend settings page screenshot was not created correctly"
     }
 }
 finally {

@@ -11,7 +11,8 @@ calib:
 
 segmentation:
   mode: external              # external | development_threshold（仅无模型冒烟）
-  model_path: null            # 分割模型文件；由具体部署适配器解释
+  # 默认使用 BF2-F491 V2 正式模型；相对路径以仓库根目录解析。
+  model_path: deployment/visionmaster/glue_bf2f491_inspection_v2/models/glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin
   threshold: 0.5              # [假设] 概率图二值化阈值
   morph:
     ksize: 5                  # [假设] 分割后开闭核尺寸

@@ -19,6 +19,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     private readonly ICameraImageSource _cameraSource;
     private readonly Func<Task> _clearApprovedWorkpiece;
     private readonly IIndustrialPcSignalSender _industrialPcSignal;
+    private readonly InputSelectionStore _selectionStore;
     private readonly SemaphoreSlim _inspectionGate = new(1, 1);
     private CancellationTokenSource? _continuousCts;
     private CancellationTokenSource? _singleInspectionCts;
@@ -52,7 +53,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         Func<MemoryFrame, Task> submitFrame,
         ICameraImageSource? cameraSource = null,
         Func<Task>? clearApprovedWorkpiece = null,
-        IIndustrialPcSignalSender? industrialPcSignal = null)
+        IIndustrialPcSignalSender? industrialPcSignal = null,
+        InputSelectionStore? selectionStore = null)
     {
         _options = options;
         _backend = backend;
@@ -62,6 +64,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             clearApprovedWorkpiece ?? (() => Task.CompletedTask);
         _industrialPcSignal =
             industrialPcSignal ?? new ReservedIndustrialPcSignalSender();
+        _selectionStore = selectionStore ?? new InputSelectionStore();
 
         SelectTemplateCommand = new RelayCommand(
             SelectTemplate,
@@ -319,6 +322,82 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             ? "文件夹扫描完成，但没有可检测图像"
             : $"已加载 {Images.Count} 张图片，等待点击输入";
         RefreshCommands();
+        await PersistSelectionsBestEffortAsync();
+    }
+
+    /// <summary>
+    /// 恢复本机上次选择的模板和样本文件夹；失效路径会被忽略并明确报告。
+    /// </summary>
+    public async Task RestoreLastSelectionsAsync()
+    {
+        InputSelectionSnapshot snapshot;
+        try
+        {
+            snapshot = await _selectionStore.LoadAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"读取上次输入路径失败：{ex.Message}";
+            return;
+        }
+
+        var restoredTemplate = false;
+        var restoredFolder = false;
+        var templateProblem = false;
+        var folderProblem = false;
+
+        if (!string.IsNullOrWhiteSpace(snapshot.TemplatePath))
+        {
+            try
+            {
+                ApplyTemplateSelection(
+                    snapshot.TemplatePath,
+                    restored: true);
+                restoredTemplate = true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                templateProblem = true;
+                TemplateStatus = $"上次模板路径不可用：{ex.Message}";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.FolderPath))
+        {
+            try
+            {
+                await LoadFolderAsync(snapshot.FolderPath);
+                restoredFolder = true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                folderProblem = true;
+                FolderPath = snapshot.FolderPath;
+                FolderSummary = "上次样本文件夹路径不可用";
+                Status = $"上次样本文件夹不可用：{ex.Message}";
+            }
+        }
+
+        if (restoredTemplate || restoredFolder)
+        {
+            Status = (restoredTemplate, restoredFolder) switch
+            {
+                (true, true) => "已恢复上次总体模板和样本文件夹",
+                (true, false) => templateProblem
+                    ? "已恢复上次总体模板；上次样本文件夹不可用"
+                    : "已恢复上次总体模板",
+                _ => folderProblem
+                    ? "已恢复上次样本文件夹；上次总体模板不可用"
+                    : "已恢复上次样本文件夹",
+            };
+        }
+        else if (templateProblem || folderProblem)
+        {
+            Status = "上次输入的模板或样本文件夹已不可用，请重新选择";
+        }
+
+        // 用当前仍然有效的路径覆盖失效旧值，避免每次启动重复报同一错误。
+        await PersistSelectionsBestEffortAsync();
     }
 
     /// <summary>
@@ -327,19 +406,48 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     public Task LoadTemplateAsync(string imagePath)
     {
         var fullPath = Path.GetFullPath(imagePath);
+        ApplyTemplateSelection(fullPath, restored: false);
+        return PersistSelectionsBestEffortAsync();
+    }
+
+    private void ApplyTemplateSelection(string imagePath, bool restored)
+    {
+        var fullPath = Path.GetFullPath(imagePath);
         if (!File.Exists(fullPath))
             throw new FileNotFoundException("总体模板图片不存在。", fullPath);
         if (!FolderImageCatalog.IsSupportedImage(fullPath))
-            throw new NotSupportedException("总体模板只支持 PNG/JPG/BMP/TIFF 图像。");
+            throw new NotSupportedException(
+                "总体模板只支持 PNG/JPG/BMP/TIFF 图像。");
 
         _templateSelectionPath = fullPath;
         TemplatePath = fullPath;
         TemplateName = $"总体模板 · {Path.GetFileName(fullPath)}";
-        TemplateStatus =
-            "已选择；检测时会与样本 route.json 校验，路线不一致将拒绝运行";
+        TemplateStatus = restored
+            ? "已恢复上次选择；检测时会与样本 route.json 校验"
+            : "已选择；检测时会与样本 route.json 校验，路线不一致将拒绝运行";
         RaisePropertyChanged(nameof(HasTemplate));
         RefreshCommands();
-        return Task.CompletedTask;
+    }
+
+    private async Task PersistSelectionsBestEffortAsync()
+    {
+        var snapshot = new InputSelectionSnapshot(
+            !string.IsNullOrWhiteSpace(_templateSelectionPath)
+                && File.Exists(_templateSelectionPath)
+                    ? _templateSelectionPath
+                    : null,
+            Directory.Exists(FolderPath)
+                ? Path.GetFullPath(FolderPath)
+                : null);
+        try
+        {
+            await _selectionStore.SaveAsync(snapshot);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status =
+                $"{Status}；上次输入路径保存失败：{ex.Message}";
+        }
     }
 
     public async Task InspectImageAsync(SampleImageItem item)

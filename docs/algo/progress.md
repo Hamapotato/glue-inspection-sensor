@@ -11,12 +11,20 @@
 - WPF 左侧控制台新增“相机控制”页：
   - 电脑控制支持软件触发一帧和 `TriggerMode=Off` 连续取景；
   - 连续取景只刷新原图，不调用检测后端、不累计结果墙/成功率和缺陷统计；
-  - 工控机控制支持 `Line2` 外部触发、PNP 上升沿/NPN 下降沿切换、停止接收；
+  - 工控机控制固定使用 `Line2 + RisingEdge`，接收线程持续等待，每个上升沿
+    产生一帧，并支持手动停止接收；
+  - 新增 GPIO1/Line2 数字状态监测：同一个 MVS 进程轮询 `LineStatus`，在
+    主界面左下原空图位绘制最近 10 秒 HIGH/LOW 阶梯波形、上升沿/变化次数和
+    最后变化时间；该监测可与工控机 `RisingEdge` 外部触发接收同时运行，界面
+    明确标注其为相机数字状态，不是 ADC 实测电压；
 - 新增 `scripts/camera_mvs_bridge.py`，通过已安装 MVS SDK 枚举和采集 USB3
   Vision 相机，以 `GLUE` 二进制协议输出 Mono8 帧；
 - 工控机模式固定配置
-  `FrameBurstStart + On + Line2 + AcquisitionBurstFrameCount=1 +
+  `FrameBurstStart + On + Line2 + RisingEdge + AcquisitionBurstFrameCount=1 +
   TriggerCacheEnable=False`，程序自身不发送软件触发；
+- 实物复核发现 `Line2` 已处于 `Input` 时重复写 `LineMode=Input` 会返回
+  `MV_E_GC_ACCESS (0x80000106)`；采集桥改为先读取符号值，仅在不是
+  `Input` 时写入，并实测已能进入等待外部触发状态；
 - 工控机收到的帧直接从内存进入容量为 2 的检测队列，并调用
   `IInspectionBackend.InspectAsync(CameraImage=...)`；队列满时记录丢弃数量；
 - 当前 Python 后端仍只支持生成数据集真值掩膜，因此工控机帧会明确显示
@@ -24,13 +32,21 @@
 - Release 构建 0 警告、0 错误，WPF 冒烟、相机控制页窗口截图、GLUE 帧解析、
   参数构造和三种触发配置测试通过；
 - 本机软件 SDK 自动定位到
-  `D:\VM\MVS\Development\Samples\Python\MvImport`；本次枚举时 USB3 相机
-  数量为 0，因此真实软件触发、连续出图和物理 `Line2` 脉冲均尚未现场验收。
+  `D:\VM\MVS\Development\Samples\Python\MvImport`；真实相机复测时发现
+  `LineMode` 和 `TriggerDelay` 已满足目标值时重复写入会被固件返回
+  `MV_E_GC_ACCESS (0x80000106)`，采集桥现改为先读取、仅在值不符时写入；
+- 真实相机已识别到 1 台 `MV-CB016-10UM-S`；现场发现 `LevelHigh` 会把持续
+  存在的输入状态当作触发条件，无法实现“一脉冲一帧”，因此前端重新固定为
+  `RisingEdge`；真实相机在输入静止时持续等待且没有输出帧。真实 PNP 脉冲的
+  上升沿次数、毛刺和单沿单帧仍需现场验收。
 
 ### 1.1 工件级连续执行与人工确认
 
 - 本地样本连续执行改为始终从文件夹第 1 张开始，按文件名读到末张后停止，
   删除帧间等待；只有完整跑完后才进入等待人工判断，中途停止不算工件完成；
+- 输入控制区把最近一次有效的总体模板和样本文件夹保存到当前用户的
+  `%LOCALAPPDATA%\GlueInspect\viewer-input-selections.json`，下次启动自动
+  恢复；失效路径不会继续用于检测，并会给出明确状态；
 - 新增“人工确认结果”区：
   - “确认通过”清空当前 OK/NG 结果墙、成功率、缺陷统计和本地 NG 历史；
   - “确认不通过”保留矩阵和历史，并调用
@@ -41,6 +57,27 @@
   `D:\GlueVM\history` 中的 NG 记录；
 - WPF 冒烟新增验证：选中第二张后仍从第一张连续执行、顺序覆盖全部图片、
   完整结束后进入确认、通过触发清理、不通过触发接口且不清理。
+
+### 1.2 独立后台参数页
+
+- 主工作台顶部增加“后台参数”按钮，点击后整页切换到独立后台页面；前台检测
+  页面不嵌入模型或阈值编辑控件；
+- 后台页集中管理分割模型路径和 `route_inspection` 四组参数：卡尺与边缘对
+  搜索、受限刚体位姿修正、边缘对候选代价、缺陷判定与 NG 阈值；
+- 公开卡尺布置步距、正式/粗搜索卡尺长度系数、候选宽度范围、法向采样步距、
+  平移/旋转修正范围、内点门槛，以及过窄、过宽、位置偏移和阶跃 NG 阈值；
+- 参数定义与默认值由 `scripts/backend_settings.py --schema` 从
+  `configs/default.yaml` 读取，WPF 不复制业务阈值；
+- 模型路径默认指向仓库内 BF2-F491 V2 正式模型；已保存的非空路径优先恢复，
+  未修改模型路径而保存其他参数时继续保留上次使用的模型；
+- 修改结果原子保存到当前用户的
+  `%LOCALAPPDATA%\GlueInspect\backend-settings.json`，随后每次 Python 检测
+  请求通过 `--settings-json` 传入；Python 再次校验范围并合并到实际量测配置；
+- 模型路径字段会持久化和传递，但当前数据集真值掩膜后端不加载模型，结果显式
+  标记 `dataset_truth_mask_used_model_not_loaded`，不伪造模型推理已经完成；
+- Python 参数定义、覆盖合并、越界拒绝和 CLI 应用测试通过；WPF 冒烟验证入口
+  切页、保存、重启恢复、无效模型路径拒绝；Release 构建 0 警告、0 错误，
+  主页面和后台页面窗口截图通过。
 
 ## 2. 2026-12-20 三套三档样本与本地模板选择
 

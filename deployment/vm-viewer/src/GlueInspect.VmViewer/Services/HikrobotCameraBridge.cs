@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using GlueInspect.VmViewer.Models;
 
 namespace GlueInspect.VmViewer.Services;
@@ -11,13 +12,13 @@ public enum CameraCaptureMode
     SoftwareSingle,
     Continuous,
     ExternalLine2,
+    LineMonitor,
 }
 
-/// <summary>工控机外部触发输入的有效边沿。</summary>
-public enum CameraTriggerEdge
+/// <summary>工控机 Line2 外部触发方式。</summary>
+public enum CameraTriggerActivation
 {
     RisingEdge,
-    FallingEdge,
 }
 
 /// <summary>
@@ -88,9 +89,13 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
 {
     public Process Start(
         CameraCaptureMode mode,
-        CameraTriggerEdge edge)
+        CameraTriggerActivation activation,
+        bool monitorLine = false)
     {
-        var startInfo = CreateStartInfo(mode, edge);
+        var startInfo = CreateStartInfo(
+            mode,
+            activation,
+            monitorLine);
         var process = new Process
         {
             StartInfo = startInfo,
@@ -103,7 +108,8 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
 
     public ProcessStartInfo CreateStartInfo(
         CameraCaptureMode mode,
-        CameraTriggerEdge edge)
+        CameraTriggerActivation activation,
+        bool monitorLine = false)
     {
         var workspace = options.WorkspaceRoot
             ?? WorkspaceLocator.Find()
@@ -125,6 +131,9 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        // Python 桥统一输出 UTF-8；必须与 Process 的解码编码保持一致。
+        startInfo.StandardErrorEncoding = new UTF8Encoding(
+            encoderShouldEmitUTF8Identifier: false);
         foreach (var argument in options.PythonPrefixArguments)
             startInfo.ArgumentList.Add(argument);
         foreach (var argument in new[]
@@ -136,6 +145,7 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
                          CameraCaptureMode.SoftwareSingle => "software-once",
                          CameraCaptureMode.Continuous => "continuous",
                          CameraCaptureMode.ExternalLine2 => "external",
+                         CameraCaptureMode.LineMonitor => "line-monitor",
                          _ => throw new ArgumentOutOfRangeException(
                              nameof(mode)),
                      },
@@ -144,12 +154,16 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
                      "--fps",
                      options.CameraFramesPerSecond.ToString(
                          System.Globalization.CultureInfo.InvariantCulture),
-                     "--edge",
-                     edge.ToString(),
+                     "--activation",
+                     activation.ToString(),
+                     "--sample-ms",
+                     options.CameraLineSampleMilliseconds.ToString(),
                  })
         {
             startInfo.ArgumentList.Add(argument);
         }
+        if (monitorLine)
+            startInfo.ArgumentList.Add("--monitor-line");
         if (options.CameraExposureMicroseconds is { } exposure)
         {
             startInfo.ArgumentList.Add("--exposure-us");
@@ -170,6 +184,7 @@ public sealed class HikrobotCameraBridge(ViewerOptions options)
             startInfo.ArgumentList.Add(options.CameraSdkPath);
         }
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
+        startInfo.Environment["PYTHONUTF8"] = "1";
         return startInfo;
     }
 }

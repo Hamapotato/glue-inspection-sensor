@@ -102,7 +102,7 @@ result = inspector.run(image)
 ```yaml
 segmentation:
   mode: external
-  model_path: null
+  model_path: deployment/visionmaster/glue_bf2f491_inspection_v2/models/glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin
   threshold: 0.5
   morph:
     ksize: 5
@@ -417,8 +417,9 @@ public sealed record InspectionBackendRequest(
 - 电脑模式支持软件触发一帧和 `TriggerMode=Off` 连续取景；连续取景只更新
   原图预览，不调用检测后端、不累计结果墙和成功率；
 - 工控机模式固定使用 `TriggerSource=Line2`、`TriggerMode=On`、
-  `AcquisitionBurstFrameCount=1`、`TriggerCacheEnable=False`，支持
-  `RisingEdge/FallingEdge`；程序只等待，不发送软件触发；
+  `TriggerActivation=RisingEdge`、`AcquisitionBurstFrameCount=1`、
+  `TriggerCacheEnable=False`；持续接收时每个 Line2 上升沿产生一帧，静止
+  电平不重复触发，程序不发送软件触发；
 - 工控机帧进入容量为 2 的有界内存队列，随后调用
   `IInspectionBackend.InspectAsync(CameraImage=...)`；不得先写输入图片；
 - 本地样本“从头连续执行”固定从第 1 张到末张，不插入帧间等待；完整跑完
@@ -446,3 +447,48 @@ public sealed record InspectionBackendRequest(
 `masks/glue` 读取相机变换与真值分割掩膜。任意实拍目录或相机 `MemoryImage`
 必须等真实 `GlueSegmenter` 推理适配完成后才能完成缺陷检测。当前工控机帧会
 真实进入检测入口，但后端明确返回 `UNKNOWN` 和原因，不能回退为伪造结果。
+
+### 8.5 后台参数页与 Python 配置覆盖
+
+工作台顶部“后台参数”进入独立页面，前台检测页只保留入口按钮。页面字段定义
+由 `scripts/backend_settings.py --schema` 从 `configs/default.yaml` 生成，
+默认值不在 WPF 源码中复制。
+
+模型路径默认指向仓库内 BF2-F491 V2 正式模型，相对路径在运行和参数页展示时
+按仓库根目录解析。若本机已有上次保存的后台参数，则优先恢复上次使用的非空
+模型路径；只有首次使用或旧记录为空时才回落到默认模型。修改其他检测参数但
+未重新选择模型时，保存会继续写入并保留当前/上次使用的模型路径。
+
+本机保存文件默认位于：
+
+```text
+%LOCALAPPDATA%\GlueInspect\backend-settings.json
+```
+
+文件格式：
+
+```json
+{
+  "schema_version": 1,
+  "model_path": "D:\\models\\glue-segmenter.onnx",
+  "pose_correction_enabled": true,
+  "values": {
+    "route_inspection.geometry.caliper_length_factor": 3.2,
+    "route_inspection.decide.width_low_ratio": 0.75,
+    "route_inspection.decide.width_high_ratio": 1.25
+  }
+}
+```
+
+`PythonRouteInspectionBackend` 在文件存在时调用：
+
+```text
+inspect_route_frame.py --settings-json <backend-settings.json>
+```
+
+Python 将非空 `model_path` 解析为绝对路径后写入 `segmentation.model_path`，将
+`pose_correction_enabled` 写入 `route_inspection.pose.enabled`，并将 `values`
+中的点号键合并到 `route_inspection`。未知键、非有限数值、越界值和不存在的
+模型文件均拒绝执行。当前真值掩膜后端不会加载分割模型；配置模型路径时结果
+必须包含 `model_loading_status=dataset_truth_mask_used_model_not_loaded` 和
+对应降级说明。

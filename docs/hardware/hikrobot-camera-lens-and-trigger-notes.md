@@ -175,17 +175,16 @@ AnyEdge
 
 供工控机侧实施和联调的表单见
 [工控机—海康相机触发与接线对接说明](industrial-pc-camera-trigger-interface.md)。
-除非现场工控机输出类型另有要求，当前建议固定用 Line2 作为触发输入、
-Line5 保留，逻辑定义为：
+当前工作台固定用 Line2 作为触发输入、Line5 保留，并选择 `RisingEdge`：
 
 ```text
 相机打开并完成参数配置
   -> TriggerMode=On
   -> TriggerSource=Line2
-  -> TriggerActivation=根据 PLC 脉冲选择 RisingEdge 或 FallingEdge
+  -> TriggerActivation=RisingEdge
   -> StartGrabbing，进入等待触发状态
-  -> PLC 每发一个脉冲，相机产生一帧
-  -> 工件结束时 StopGrabbing
+  -> PLC 每发一个脉冲，相机在上升沿产生一帧
+  -> 工件结束或停工时 StopGrabbing
 ```
 
 不能仅因为“收到一帧图片”就推断相机已经停止或一个工件已经结束；工件结束仍
@@ -197,9 +196,9 @@ Line5 保留，逻辑定义为：
 
 1. 确认工控机 DO 为 PNP 还是 NPN、公共地和电平范围，并按对接文档连接
    4-pin 线序；
-2. 选择 RisingEdge 或 FallingEdge，先用低频单脉冲测试；
+2. 在 `RisingEdge` 下先用低频单脉冲测试；
 3. 记录发送脉冲数、相机实际帧数、每帧时间戳和漏帧数；
-4. 分别测试高电平持续时间和低电平间隔，确认帧率、触发缓存和重复触发；
+4. 分别测试高电平持续时间和低电平间隔，确认静止电平不重复触发；
 5. 再测试断开输入、输入浮空、反相和毛刺，确认 50 μs 去抖是否合适；
 6. 对正式触发逻辑形成独立记录，不能用软件触发结果代替物理 I/O 验收。
 

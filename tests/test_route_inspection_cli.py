@@ -163,6 +163,101 @@ class TestRouteInspectionCli(unittest.TestCase):
                 rejected.stderr + rejected.stdout,
             )
 
+    def test_backend_settings_json_is_applied_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            dataset = root / "dataset"
+            output = root / "inspection-output"
+            cfg = make_config()
+            config_path = root / "test-config.yaml"
+            config_path.write_text(
+                yaml.safe_dump(dict(cfg), allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+            generate_route_local_dataset(dataset, cfg, seed=44)
+            image = next((dataset / "frames").glob("*_normal_*.png"))
+            model_path = root / "glue-segmenter.onnx"
+            model_path.write_bytes(b"test-model")
+            settings_path = root / "backend-settings.json"
+            settings_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "model_path": str(model_path),
+                        "pose_correction_enabled": False,
+                        "values": {
+                            "route_inspection.geometry."
+                            "caliper_length_factor": 4.1,
+                            "route_inspection.decide."
+                            "position_alarm_width_factor": 0.60,
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "inspect_route_frame.py"),
+                    "--image",
+                    str(image),
+                    "--out",
+                    str(output),
+                    "--config",
+                    str(config_path),
+                    "--settings-json",
+                    str(settings_path),
+                ],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                completed.stderr or completed.stdout,
+            )
+            payload = json.loads(
+                (output / "result.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                Path(payload["settings_json"]).resolve(),
+                settings_path.resolve(),
+            )
+            self.assertEqual(
+                Path(payload["model_path"]).resolve(),
+                model_path.resolve(),
+            )
+            self.assertEqual(
+                payload["model_loading_status"],
+                "dataset_truth_mask_used_model_not_loaded",
+            )
+            self.assertFalse(
+                payload["route_inspection_settings"]["pose"]["enabled"]
+            )
+            self.assertEqual(
+                payload["route_inspection_settings"]["geometry"][
+                    "caliper_length_factor"
+                ],
+                4.1,
+            )
+            self.assertEqual(
+                payload["route_inspection_settings"]["decide"][
+                    "position_alarm_width_factor"
+                ],
+                0.60,
+            )
+            self.assertTrue(
+                any(
+                    "未加载该模型" in item
+                    for item in payload["degradations"]
+                )
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

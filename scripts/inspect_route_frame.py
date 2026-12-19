@@ -17,6 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
+from algo.backend_settings import (  # noqa: E402
+    load_settings_file,
+    resolve_model_path,
+)
 from algo.config import load_config  # noqa: E402
 from algo.route_model import RouteTemplate  # noqa: E402
 from algo.route_pipeline import RouteInspector  # noqa: E402
@@ -130,6 +134,11 @@ def main() -> int:
         help="总体模板图片；其目录或上级目录必须含配套 route.json",
     )
     parser.add_argument("--config", default=None)
+    parser.add_argument(
+        "--settings-json",
+        default=None,
+        help="WPF 后台参数页保存的 JSON；合并到默认配置后执行检测",
+    )
     args = parser.parse_args()
 
     image_path = Path(args.image).resolve()
@@ -162,6 +171,8 @@ def main() -> int:
 
     label = json.loads(label_path.read_text(encoding="utf-8"))
     config = load_config(args.config)
+    if args.settings_json:
+        config = load_settings_file(args.settings_json, config)
     route = RouteTemplate.from_json(route_path)
     template_route_path = (
         _find_template_route(reference_path)
@@ -217,6 +228,17 @@ def main() -> int:
     defect_types = _unique_defect_codes(output)
     verdict_code = output.inspection.verdict_code
     verdict = _verdict_for_status(output.inspection.status)
+    degradations = list(output.degradations)
+    raw_configured_model_path = config.get("segmentation.model_path")
+    configured_model_path = (
+        str(resolve_model_path(str(raw_configured_model_path)))
+        if raw_configured_model_path
+        else None
+    )
+    if configured_model_path:
+        degradations.append(
+            "已配置分割模型路径，但当前数据集真值掩膜后端未加载该模型"
+        )
     result_payload = {
         "image_id": image_id,
         "input_image": str(image_path),
@@ -227,6 +249,12 @@ def main() -> int:
         "source": "synthetic",
         "acceptance_eligible": False,
         "model_validation_status": "not_run",
+        "model_path": configured_model_path,
+        "model_loading_status": (
+            "dataset_truth_mask_used_model_not_loaded"
+            if configured_model_path
+            else "not_configured"
+        ),
         "segmentation_source": output.segmentation["source"],
         "verdict": verdict,
         "verdict_code": verdict_code,
@@ -239,7 +267,13 @@ def main() -> int:
         "s_view_center": float(label.get("s_view_center", 0.0)),
         "scenario": label.get("scenario"),
         "expected_result": label.get("expected_result"),
-        "degradations": output.degradations,
+        "degradations": degradations,
+        "settings_json": (
+            str(Path(args.settings_json).resolve())
+            if args.settings_json
+            else None
+        ),
+        "route_inspection_settings": config["route_inspection"],
         "timings_ms": output.timings_ms,
         "inspection": output.inspection.as_dict(),
     }

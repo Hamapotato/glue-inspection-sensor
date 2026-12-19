@@ -19,6 +19,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 {
     private readonly ViewerOptions _options;
     private readonly HistoryStore _historyStore;
+    private readonly BackendSettingsStore _backendSettingsStore;
     private readonly IInspectionBackend _inspectionBackend;
     private readonly Channel<CapturedCameraFrame> _cameraInspectionQueue;
     private readonly CancellationTokenSource _lifetimeCancellation = new();
@@ -65,7 +66,13 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     {
         _options = options;
         _historyStore = new HistoryStore(options.HistoryFolder);
-        _inspectionBackend = new PythonRouteInspectionBackend(options);
+        _backendSettingsStore = new BackendSettingsStore();
+        _inspectionBackend = new PythonRouteInspectionBackend(
+            options,
+            _backendSettingsStore);
+        BackendSettings = new BackendSettingsViewModel(
+            _backendSettingsStore,
+            new PythonBackendSettingsCatalog(options).LoadAsync);
         Controller = new InputControllerViewModel(
             options,
             _inspectionBackend,
@@ -100,6 +107,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public ObservableCollection<DefectTypeCount> DefectStatistics { get; } = [];
     public InputControllerViewModel Controller { get; }
     public CameraControlViewModel CameraControl { get; }
+    public BackendSettingsViewModel BackendSettings { get; }
 
     public RelayCommand OpenHistoryFolderCommand { get; }
     public RelayCommand RefreshHistoryCommand { get; }
@@ -254,11 +262,12 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public string InputModeDetail =>
         "TCP 监听未启用 · 文件夹 / 相机控制 / 自研检测";
 
-    public Task StartAsync()
+    public async Task StartAsync()
     {
         RefreshHistory();
         Status = "本地输入模式已就绪；TCP 监听未启用";
-        return Task.CompletedTask;
+        await BackendSettings.InitializeAsync();
+        await Controller.RestoreLastSelectionsAsync();
     }
 
     /// <summary>接收控制端生成的内存帧，与 VM TCP 帧共用同一展示和历史链路。</summary>

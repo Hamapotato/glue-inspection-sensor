@@ -20,6 +20,8 @@ try
     TestViewportSynchronization();
     TestDefectTypePresentation();
     TestInspectionStatistics();
+    await TestBackendSettingsAsync(testRoot);
+    TestDigitalLineMonitorProtocol();
     await TestCameraMemoryFrameProtocolAsync();
     TestCameraBridgeArguments();
     await TestMemoryFrameReceiverAsync();
@@ -97,6 +99,40 @@ static void TestDefectTypePresentation()
         "无缺陷类型显示错误");
 }
 
+static void TestDigitalLineMonitorProtocol()
+{
+    var high = DigitalLineMonitorProtocol.Parse(
+        "LINE|1760000000123|1");
+    var low = DigitalLineMonitorProtocol.Parse(
+        "LINE|1760000000223|0");
+    Assert(
+        high.TimestampUnixMs == 1760000000123
+        && high.IsHigh
+        && low.TimestampUnixMs == 1760000000223
+        && !low.IsHigh,
+        "GPIO 数字状态采样解析错误");
+    Assert(
+        DigitalLineMonitorProtocol.TryParse(
+            "LINE|1760000000323|1",
+            out var combinedSample)
+        && combinedSample is { IsHigh: true }
+        && !DigitalLineMonitorProtocol.TryParse(
+            "[mvs] 普通日志",
+            out _),
+        "组合采集未正确区分线路采样行与普通日志");
+
+    var rejected = false;
+    try
+    {
+        _ = DigitalLineMonitorProtocol.Parse("LINE|bad|1");
+    }
+    catch (InvalidDataException)
+    {
+        rejected = true;
+    }
+    Assert(rejected, "非法 GPIO 数字状态采样未被拒绝");
+}
+
 static void TestInspectionStatistics()
 {
     var statistics = new InspectionStatistics();
@@ -148,6 +184,223 @@ static void TestInspectionStatistics()
         && statistics.DefectCounts.Count == 0
         && statistics.SuccessRate == 0,
         "结果矩阵和统计未完全清零");
+}
+
+static async Task TestBackendSettingsAsync(string testRoot)
+{
+    var settingsPath = Path.Combine(
+        testRoot,
+        "backend-settings",
+        "backend-settings.json");
+    var store = new BackendSettingsStore(settingsPath);
+    var defaultModelPath = Path.Combine(
+        testRoot,
+        "models",
+        "default-glue-segmenter.onnx");
+    var selectedModelPath = Path.Combine(
+        testRoot,
+        "models",
+        "selected-glue-segmenter.onnx");
+    Directory.CreateDirectory(Path.GetDirectoryName(defaultModelPath)!);
+    await File.WriteAllBytesAsync(defaultModelPath, [1, 2, 3, 4]);
+    await File.WriteAllBytesAsync(selectedModelPath, [5, 6, 7, 8]);
+    var schema = new BackendSettingsSchema(
+        1,
+        new BackendModelPathDefinition(
+            "segmentation.model_path",
+            "分割模型文件路径",
+            "测试模型路径",
+            defaultModelPath),
+        new BackendBooleanSettingDefinition(
+            "route_inspection.pose.enabled",
+            "启用受限刚体位姿修正",
+            "测试位姿开关",
+            true),
+        [
+            new BackendParameterGroupDefinition(
+                "test",
+                "边缘对测试参数",
+                "测试后台页",
+                [
+                    new BackendParameterDefinition(
+                        "route_inspection.geometry.step_px",
+                        "卡尺布置步距",
+                        "px",
+                        "测试卡尺步距",
+                        12.0,
+                        1.0,
+                        500.0,
+                        1.0,
+                        2),
+                    new BackendParameterDefinition(
+                        "route_inspection.decide.width_low_ratio",
+                        "过窄判定下限比",
+                        "× 标准胶宽",
+                        "测试过窄阈值",
+                        0.75,
+                        0.01,
+                        0.99,
+                        0.01,
+                        3),
+                    new BackendParameterDefinition(
+                        "route_inspection.decide.width_high_ratio",
+                        "过宽判定上限比",
+                        "× 标准胶宽",
+                        "测试过宽阈值",
+                        1.25,
+                        1.01,
+                        10.0,
+                        0.01,
+                        3),
+                ]),
+        ]);
+    var settings = new BackendSettingsViewModel(
+        store,
+        _ => Task.FromResult(schema));
+    await settings.InitializeAsync();
+    Assert(
+        settings.IsReady
+        && settings.Groups.Count == 1
+        && settings.Groups[0].Parameters.Count == 3
+        && string.Equals(
+            settings.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && !settings.IsOpen,
+        "后台参数页未从配置基线建立默认模型和初始字段");
+    settings.OpenCommand.Execute(null);
+    Assert(settings.IsOpen, "后台参数按钮未切换到独立页面状态");
+    settings.CloseCommand.Execute(null);
+    Assert(!settings.IsOpen, "后台参数页未返回工作台");
+
+    var parameters = settings.Groups
+        .SelectMany(group => group.Parameters)
+        .ToDictionary(item => item.Definition.Key);
+    parameters["route_inspection.geometry.step_px"].EditValue = "10";
+    parameters["route_inspection.decide.width_low_ratio"].EditValue = "0.70";
+    parameters["route_inspection.decide.width_high_ratio"].EditValue = "1.32";
+    settings.ModelPath = selectedModelPath;
+    settings.PoseCorrectionEnabled = false;
+    settings.SaveCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !settings.IsBusy && store.HasSavedSettings,
+        "后台参数保存超时");
+
+    var saved = await store.LoadAsync();
+    var savedJson = await File.ReadAllTextAsync(store.SettingsPath);
+    Assert(
+        saved is not null
+        && string.Equals(
+            saved.ModelPath,
+            Path.GetFullPath(selectedModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && !saved.PoseCorrectionEnabled
+        && saved.Values[
+            "route_inspection.geometry.step_px"] == 10.0
+        && saved.Values[
+            "route_inspection.decide.width_low_ratio"] == 0.70
+        && saved.Values[
+            "route_inspection.decide.width_high_ratio"] == 1.32,
+        "后台模型路径或边缘对参数未保存");
+    Assert(
+        savedJson.Contains("\"schema_version\"", StringComparison.Ordinal)
+        && savedJson.Contains(
+            "\"pose_correction_enabled\"",
+            StringComparison.Ordinal)
+        && savedJson.Contains("\"values\"", StringComparison.Ordinal),
+        "后台参数 JSON 未使用 Python 后端约定的字段名");
+
+    var restored = new BackendSettingsViewModel(
+        store,
+        _ => Task.FromResult(schema));
+    await restored.InitializeAsync();
+    Assert(
+        restored.IsReady
+        && string.Equals(
+            restored.ModelPath,
+            Path.GetFullPath(selectedModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && !restored.PoseCorrectionEnabled
+        && restored.Groups[0].Parameters
+            .Single(item => item.Definition.Key
+                == "route_inspection.geometry.step_px")
+            .EditValue == "10.00",
+        "重新启动后未恢复后台参数");
+
+    restored.Groups[0].Parameters
+        .Single(item => item.Definition.Key
+            == "route_inspection.geometry.step_px")
+        .EditValue = "11";
+    restored.SaveCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !restored.IsBusy
+            && restored.Status.StartsWith(
+                "参数已保存并应用",
+                StringComparison.Ordinal),
+        "保存其他参数超时");
+    var preserved = await store.LoadAsync();
+    Assert(
+        preserved is not null
+        && string.Equals(
+            preserved.ModelPath,
+            Path.GetFullPath(selectedModelPath),
+            StringComparison.OrdinalIgnoreCase),
+        "未修改模型路径时保存其他参数覆盖了上次使用的模型");
+
+    restored.ModelPath = Path.Combine(testRoot, "models", "missing.onnx");
+    restored.SaveCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !restored.IsBusy
+            && restored.Status.Contains("模型文件不存在", StringComparison.Ordinal),
+        "不存在的模型路径未被保存校验拒绝");
+
+    restored.RestoreDefaultsCommand.Execute(null);
+    Assert(
+        string.Equals(
+            restored.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && restored.PoseCorrectionEnabled
+        && restored.Groups[0].Parameters
+            .Single(item => item.Definition.Key
+                == "route_inspection.geometry.step_px")
+            .EditValue == "12.00",
+        "恢复初始值未回到配置默认值");
+
+    restored.SaveCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !restored.IsBusy
+            && restored.Status.StartsWith(
+                "参数已保存并应用",
+                StringComparison.Ordinal),
+        "保存默认模型路径超时");
+    var savedDefaults = await store.LoadAsync();
+    Assert(
+        savedDefaults is not null
+        && string.Equals(
+            savedDefaults.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase),
+        "恢复初始值后未保存默认模型路径");
+
+    await store.SaveAsync(
+        new BackendSettingsSnapshot
+        {
+            SchemaVersion = 1,
+            ModelPath = null,
+            PoseCorrectionEnabled = true,
+            Values = savedDefaults!.Values,
+        });
+    var legacy = new BackendSettingsViewModel(
+        store,
+        _ => Task.FromResult(schema));
+    await legacy.InitializeAsync();
+    Assert(
+        string.Equals(
+            legacy.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase),
+        "旧版空模型路径记录未回落到默认模型");
 }
 
 static async Task TestCameraMemoryFrameProtocolAsync()
@@ -214,30 +467,57 @@ static void TestCameraBridgeArguments()
             WorkspaceRoot = workspace,
             CameraDevice = 1,
             CameraFramesPerSecond = 12.5,
+            CameraLineSampleMilliseconds = 25,
             CameraExposureMicroseconds = 2500,
             CameraGainDb = 1.5,
         });
     var external = bridge.CreateStartInfo(
         CameraCaptureMode.ExternalLine2,
-        CameraTriggerEdge.FallingEdge);
+        CameraTriggerActivation.RisingEdge);
     var arguments = external.ArgumentList.ToArray();
+    Assert(
+        string.Equals(
+            external.StandardErrorEncoding?.WebName,
+            "utf-8",
+            StringComparison.OrdinalIgnoreCase),
+        "相机 SDK 日志未固定按 UTF-8 解码");
     Assert(
         arguments.Any(argument =>
             argument.EndsWith(
                 "camera_mvs_bridge.py",
                 StringComparison.OrdinalIgnoreCase))
         && arguments.Contains("external")
-        && arguments.Contains("FallingEdge"),
-        "工控机模式未生成外部触发参数");
+        && arguments.Contains("--activation")
+        && arguments.Contains("RisingEdge"),
+        "工控机模式未生成 Line2 上升沿触发参数");
     Assert(
         arguments.Contains("12.5")
         && arguments.Contains("2500")
         && arguments.Contains("1.5"),
         "相机帧率、曝光或增益参数未传递");
 
+    var lineMonitor = bridge.CreateStartInfo(
+        CameraCaptureMode.LineMonitor,
+        CameraTriggerActivation.RisingEdge);
+    var lineArguments = lineMonitor.ArgumentList.ToArray();
+    Assert(
+        lineArguments.Contains("line-monitor")
+        && lineArguments.Contains("--sample-ms")
+        && lineArguments.Contains("25"),
+        "GPIO 数字状态监测未生成采样模式或采样周期参数");
+
+    var combined = bridge.CreateStartInfo(
+        CameraCaptureMode.ExternalLine2,
+        CameraTriggerActivation.RisingEdge,
+        monitorLine: true);
+    Assert(
+        combined.ArgumentList.Contains("external")
+        && combined.ArgumentList.Contains("--monitor-line"),
+        "工控机触发与波形监测组合模式未生成线路状态采样参数");
+
     var single = bridge.CreateStartInfo(
         CameraCaptureMode.SoftwareSingle,
-        CameraTriggerEdge.RisingEdge);
+        CameraTriggerActivation.RisingEdge);
     Assert(
         single.ArgumentList.Contains("software-once"),
         "拍一帧未使用 software-once 模式");
@@ -454,6 +734,8 @@ static async Task TestInputControllerAsync(string testRoot)
     var submitted = new List<MemoryFrame>();
     var fakeBackend = new FakeInspectionBackend(overlayPath, routeMapPath);
     var industrialSignal = new FakeIndustrialPcSignalSender();
+    var selectionStore = new InputSelectionStore(
+        Path.Combine(testRoot, "viewer-settings", "input-selections.json"));
     var approvedClearCount = 0;
     var options = new ViewerOptions
     {
@@ -474,7 +756,8 @@ static async Task TestInputControllerAsync(string testRoot)
             approvedClearCount++;
             return Task.CompletedTask;
         },
-        industrialPcSignal: industrialSignal);
+        industrialPcSignal: industrialSignal,
+        selectionStore: selectionStore);
     await controller.LoadTemplateAsync(routeMapPath);
     Assert(
         controller.HasTemplate
@@ -485,6 +768,27 @@ static async Task TestInputControllerAsync(string testRoot)
         "总体模板选择接口未保存模板图片路径");
     await controller.LoadFolderAsync(inputFolder);
     Assert(controller.Images.Count == 2, "控制端图片列表数量错误");
+
+    using (var restoredController = new InputControllerViewModel(
+               options,
+               fakeBackend,
+               _ => Task.CompletedTask,
+               selectionStore: selectionStore))
+    {
+        await restoredController.RestoreLastSelectionsAsync();
+        Assert(
+            restoredController.HasTemplate
+            && string.Equals(
+                restoredController.TemplatePath,
+                Path.GetFullPath(routeMapPath),
+                StringComparison.OrdinalIgnoreCase)
+            && string.Equals(
+                restoredController.FolderPath,
+                Path.GetFullPath(inputFolder),
+                StringComparison.OrdinalIgnoreCase)
+            && restoredController.Images.Count == 2,
+            "应用重启后未恢复上次总体模板和样本文件夹");
+    }
 
     controller.SelectedImage = controller.Images[0];
     await WaitUntilAsync(

@@ -6,9 +6,19 @@ using System.Text.Json;
 namespace GlueInspect.VmViewer.Services;
 
 /// <summary>调用仓库内自研路线边缘对检测脚本的单帧后端。</summary>
-public sealed class PythonRouteInspectionBackend(ViewerOptions options)
-    : IInspectionBackend
+public sealed class PythonRouteInspectionBackend : IInspectionBackend
 {
+    private readonly ViewerOptions _options;
+    private readonly BackendSettingsStore _settingsStore;
+
+    public PythonRouteInspectionBackend(
+        ViewerOptions options,
+        BackendSettingsStore? settingsStore = null)
+    {
+        _options = options;
+        _settingsStore = settingsStore ?? new BackendSettingsStore();
+    }
+
     public string DisplayName => "自研总体胶路边缘对检测（Python 后端）";
 
     public async Task<InspectionBackendResult> InspectAsync(
@@ -25,7 +35,7 @@ public sealed class PythonRouteInspectionBackend(ViewerOptions options)
         if (!File.Exists(request.ImagePath))
             throw new FileNotFoundException("输入图像不存在。", request.ImagePath);
 
-        var workspace = options.WorkspaceRoot
+        var workspace = _options.WorkspaceRoot
             ?? WorkspaceLocator.Find()
             ?? throw new DirectoryNotFoundException(
                 "找不到仓库根目录；请通过 --workspace 指定。");
@@ -45,14 +55,14 @@ public sealed class PythonRouteInspectionBackend(ViewerOptions options)
 
         var startInfo = new ProcessStartInfo
         {
-            FileName = options.PythonExecutable,
+            FileName = _options.PythonExecutable,
             WorkingDirectory = workspace,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (var argument in options.PythonPrefixArguments)
+        foreach (var argument in _options.PythonPrefixArguments)
             startInfo.ArgumentList.Add(argument);
         foreach (var argument in new[]
                  {
@@ -69,6 +79,11 @@ public sealed class PythonRouteInspectionBackend(ViewerOptions options)
         {
             startInfo.ArgumentList.Add("--template");
             startInfo.ArgumentList.Add(request.TemplatePath);
+        }
+        if (_settingsStore.HasSavedSettings)
+        {
+            startInfo.ArgumentList.Add("--settings-json");
+            startInfo.ArgumentList.Add(_settingsStore.SettingsPath);
         }
         startInfo.Environment["PYTHONIOENCODING"] = "utf-8";
 
