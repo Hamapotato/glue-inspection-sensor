@@ -107,7 +107,9 @@
                     <Grid Grid.Row="1" Margin="10,2,10,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="5" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="5" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Button Content="输入控制"
@@ -127,9 +129,26 @@
                                 </Style>
                             </Button.Style>
                         </Button>
-                        <Button Grid.Column="2" Content="系统接口"
+                        <Button Grid.Column="2" Content="相机控制"
+                                Command="{Binding Controller.ShowCameraPanelCommand}"
+                                Padding="6,5">
+                            <Button.Style>
+                                <Style TargetType="Button"
+                                       BasedOn="{StaticResource ToolButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Controller.IsCameraPanelVisible}"
+                                                     Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{StaticResource AccentDarkBrush}" />
+                                            <Setter Property="BorderBrush" Value="#2E7894" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Grid.Column="4" Content="系统接口"
                                 Command="{Binding Controller.ShowSystemPanelCommand}"
-                                Padding="8,5">
+                                Padding="6,5">
                             <Button.Style>
                                 <Style TargetType="Button"
                                        BasedOn="{StaticResource ToolButton}">
@@ -217,11 +236,11 @@
                                 <ColumnDefinition Width="6" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button Content="连续输入"
+                            <Button Content="从头连续执行"
                                     Command="{Binding Controller.StartContinuousCommand}"
                                     Style="{StaticResource ToolButton}"
                                     Padding="7,7" />
-                            <Button Grid.Column="2" Content="停止连续"
+                            <Button Grid.Column="2" Content="停止执行"
                                     Command="{Binding Controller.StopContinuousCommand}"
                                     Style="{StaticResource ToolButton}"
                                     Padding="7,7" />
@@ -229,17 +248,13 @@
 
                         <Grid Grid.Row="3" Margin="0,8,0,0">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="70" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="间隔 ms" Style="{StaticResource Hint}"
+                            <TextBlock Text="第 1 张 → 最后一张 · 无间隔"
+                                       Style="{StaticResource Hint}"
                                        VerticalAlignment="Center" />
-                            <TextBox Grid.Column="2" Text="{Binding Controller.IntervalMs, UpdateSourceTrigger=PropertyChanged}"
-                                     Style="{StaticResource PathBox}" Padding="6,4" />
-                            <Button Grid.Column="4" Content="检测当前"
+                            <Button Grid.Column="1" Content="检测当前"
                                     Command="{Binding Controller.InspectCurrentCommand}"
                                     Style="{StaticResource ToolButton}"
                                     Padding="8,5" />
@@ -263,6 +278,41 @@
                                            Style="{StaticResource Hint}"
                                            FontSize="10" TextWrapping="Wrap"
                                            Margin="0,3,0,0" />
+                                <Border Height="1" Background="#273340"
+                                        Margin="0,7,0,7" />
+                                <TextBlock Text="人工确认结果"
+                                           Foreground="#75DDF7" FontSize="11"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Controller.ReviewDecisionText}"
+                                           Foreground="#E8EDF4" FontSize="10"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding Controller.ReviewStatus}"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="10" TextWrapping="Wrap"
+                                           Margin="0,3,0,6" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Content="确认通过"
+                                            Command="{Binding Controller.ApproveReviewCommand}"
+                                            Style="{StaticResource ToolButton}"
+                                            Background="#173E35"
+                                            BorderBrush="#2D8068"
+                                            Foreground="#BFF7E4"
+                                            Padding="6,7" />
+                                    <Button Grid.Column="2"
+                                            Content="确认不通过"
+                                            Command="{Binding Controller.RejectReviewCommand}"
+                                            Style="{StaticResource ToolButton}"
+                                            Background="#3A1D23"
+                                            BorderBrush="#873747"
+                                            Foreground="#FFC0CA"
+                                            Padding="6,7" />
+                                </Grid>
                             </StackPanel>
                         </Border>
 
@@ -347,6 +397,140 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                     </Grid>
+
+                    <!-- 相机控制页 -->
+                    <ScrollViewer Grid.Row="2" Margin="10,0,10,10"
+                                  VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Controller.IsCameraPanelVisible}"
+                                                 Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <StackPanel>
+                            <Border Background="#111920"
+                                    BorderBrush="#263341" BorderThickness="1"
+                                    CornerRadius="7" Padding="9,8">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="相机状态"
+                                                   Style="{StaticResource SectionTitle}" />
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding CameraControl.ActiveModeText}"
+                                                   Foreground="#75DDF7"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding CameraControl.Status}"
+                                               Foreground="#E8EDF4" FontSize="11"
+                                               TextWrapping="Wrap"
+                                               Margin="0,5,0,0" />
+                                    <TextBlock Text="{Binding CameraControl.FrameText}"
+                                               Foreground="#55D6A5" FontSize="11"
+                                               FontWeight="SemiBold"
+                                               Margin="0,5,0,0" />
+                                    <TextBlock Text="{Binding CameraControl.LastLog}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10"
+                                               TextWrapping="Wrap"
+                                               MaxHeight="58"
+                                               Margin="0,5,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#0E141C"
+                                    BorderBrush="#273340" BorderThickness="1"
+                                    CornerRadius="7" Padding="9,8"
+                                    Margin="0,8,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="电脑控制模式"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding CameraControl.ComputerModeHint}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,7" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Content="拍摄一帧"
+                                                Command="{Binding CameraControl.CaptureSingleCommand}"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Padding="7,8" />
+                                        <Button Grid.Column="2"
+                                                Content="开始连续拍摄"
+                                                Command="{Binding CameraControl.StartContinuousCommand}"
+                                                Style="{StaticResource ToolButton}"
+                                                Padding="7,8" />
+                                    </Grid>
+                                    <Button Content="停止当前拍摄"
+                                            Command="{Binding CameraControl.StopComputerCommand}"
+                                            Style="{StaticResource ToolButton}"
+                                            Padding="7,7"
+                                            Margin="0,7,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#0E141C"
+                                    BorderBrush="#273340" BorderThickness="1"
+                                    CornerRadius="7" Padding="9,8"
+                                    Margin="0,8,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="工控机触发模式"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding CameraControl.IndustrialModeHint}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,7" />
+                                    <Button Content="{Binding CameraControl.ExternalEdgeText}"
+                                            Command="{Binding CameraControl.ToggleExternalEdgeCommand}"
+                                            Style="{StaticResource ToolButton}"
+                                            Padding="7,7" />
+                                    <Grid Margin="0,7,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Content="开始等待触发"
+                                                Command="{Binding CameraControl.StartIndustrialCommand}"
+                                                Style="{StaticResource PrimaryButton}"
+                                                Padding="7,8" />
+                                        <Button Grid.Column="2"
+                                                Content="停止接收"
+                                                Command="{Binding CameraControl.StopIndustrialCommand}"
+                                                Style="{StaticResource ToolButton}"
+                                                Padding="7,8" />
+                                    </Grid>
+                                    <TextBlock Text="收到外部触发后：GLUE 内存帧 → 检测队列 → CameraImage 检测入口。当前实拍分割模型未接入时显示 UNKNOWN。"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,7,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#111920"
+                                    BorderBrush="#263341" BorderThickness="1"
+                                    CornerRadius="7" Padding="9,8"
+                                    Margin="0,8,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="使用边界"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="采集前关闭 MVS 客户端。程序通过已安装的 MVS SDK 独占相机；连续取景不检测、不累计结果，工控机模式不发送软件触发。"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <!-- 系统接口页 -->
                     <ScrollViewer Grid.Row="2" Margin="10,0,10,10"
@@ -908,7 +1092,7 @@
                                     Padding="8,4"
                                     Style="{StaticResource ToolButton}"
                                     Command="{Binding OpenHistoryFolderCommand}" />
-                            <Button Content="清除历史" Margin="6,0,0,0"
+                            <Button Content="清除矩阵与历史" Margin="6,0,0,0"
                                     Padding="8,4"
                                     Background="#351A20" BorderBrush="#7A303C"
                                     Foreground="#FFB7C0"

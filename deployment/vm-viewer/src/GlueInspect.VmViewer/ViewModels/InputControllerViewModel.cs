@@ -17,6 +17,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     private readonly IInspectionBackend _backend;
     private readonly Func<MemoryFrame, Task> _submitFrame;
     private readonly ICameraImageSource _cameraSource;
+    private readonly Func<Task> _clearApprovedWorkpiece;
+    private readonly IIndustrialPcSignalSender _industrialPcSignal;
     private readonly SemaphoreSlim _inspectionGate = new(1, 1);
     private CancellationTokenSource? _continuousCts;
     private CancellationTokenSource? _singleInspectionCts;
@@ -30,12 +32,17 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     private string _status = "等待选择输入文件夹";
     private string _selectedResult = "选择一张图片开始检测";
     private string _progressText = "0 / 0";
-    private int _intervalMs = 800;
     private bool _isBusy;
     private bool _isContinuous;
     private bool _suppressSelection;
     private bool _isInputPanelVisible = true;
     private bool _isSystemPanelVisible;
+    private bool _isCameraPanelVisible;
+    private bool _isAwaitingReview;
+    private bool _isReviewBusy;
+    private string _reviewStatus =
+        "从头连续执行完文件夹全部图片后，可选择人工确认结果";
+    private string _reviewDecisionText = "等待工件完成";
     private bool _disposed;
     private long _localFrameSequence;
 
@@ -43,30 +50,49 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         ViewerOptions options,
         IInspectionBackend backend,
         Func<MemoryFrame, Task> submitFrame,
-        ICameraImageSource? cameraSource = null)
+        ICameraImageSource? cameraSource = null,
+        Func<Task>? clearApprovedWorkpiece = null,
+        IIndustrialPcSignalSender? industrialPcSignal = null)
     {
         _options = options;
         _backend = backend;
         _submitFrame = submitFrame;
         _cameraSource = cameraSource ?? new NotConfiguredCameraImageSource();
+        _clearApprovedWorkpiece =
+            clearApprovedWorkpiece ?? (() => Task.CompletedTask);
+        _industrialPcSignal =
+            industrialPcSignal ?? new ReservedIndustrialPcSignalSender();
 
         SelectTemplateCommand = new RelayCommand(
             SelectTemplate,
-            () => !IsBusy && !IsContinuous);
+            () => !IsBusy && !IsContinuous && !IsAwaitingReview);
         OpenFolderCommand = new RelayCommand(
             OpenFolder,
-            () => !IsBusy && !IsContinuous);
+            () => !IsBusy && !IsContinuous && !IsAwaitingReview);
         InspectCurrentCommand = new RelayCommand(
             () => _ = InspectSelectedManuallyAsync(),
-            () => SelectedImage is not null && !IsBusy && !IsContinuous);
+            () => SelectedImage is not null
+                && !IsBusy
+                && !IsContinuous
+                && !IsAwaitingReview);
         StartContinuousCommand = new RelayCommand(
             () => _ = StartContinuousAsync(),
-            () => Images.Count > 0 && !IsBusy && !IsContinuous);
+            () => Images.Count > 0
+                && !IsBusy
+                && !IsContinuous
+                && !IsAwaitingReview);
         StopContinuousCommand = new RelayCommand(
             CancelContinuous,
             () => IsContinuous);
         ShowInputPanelCommand = new RelayCommand(ShowInputPanel);
         ShowSystemPanelCommand = new RelayCommand(ShowSystemPanel);
+        ShowCameraPanelCommand = new RelayCommand(ShowCameraPanel);
+        ApproveReviewCommand = new RelayCommand(
+            () => _ = SubmitReviewAsync(approve: true),
+            () => IsAwaitingReview && !IsReviewBusy);
+        RejectReviewCommand = new RelayCommand(
+            () => _ = SubmitReviewAsync(approve: false),
+            () => IsAwaitingReview && !IsReviewBusy);
     }
 
     public ObservableCollection<SampleImageItem> Images { get; } = [];
@@ -78,16 +104,19 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     public RelayCommand StopContinuousCommand { get; }
     public RelayCommand ShowInputPanelCommand { get; }
     public RelayCommand ShowSystemPanelCommand { get; }
+    public RelayCommand ShowCameraPanelCommand { get; }
+    public RelayCommand ApproveReviewCommand { get; }
+    public RelayCommand RejectReviewCommand { get; }
 
     public string BackendName => _backend.DisplayName;
+    public string? TemplateSelectionPath => _templateSelectionPath;
     public string WorkspaceRoot => _options.WorkspaceRoot ?? "尚未定位仓库根目录";
     public string ControllerOutputFolder => _options.ControllerOutputFolder;
-    public string CameraSourceStatus => _cameraSource.IsConfigured
-        ? $"{_cameraSource.DisplayName} · 已配置"
-        : $"{_cameraSource.DisplayName} · 尚未接入 SDK";
+    public string CameraSourceStatus =>
+        "海康 USB3 相机由「相机控制」页独立启动和管理";
     public string CameraContractText =>
-        "ICameraImageSource.CaptureAsync 返回统一的 MemoryImage；"
-        + "完成相机 SDK 与分割推理适配后可直接切换图像源。";
+        "电脑控制的连续画面只更新原图预览；工控机 Line2 触发帧以 "
+        + "MemoryImage 进入检测队列。当前实拍分割推理仍待接入。";
     public string BackendContractText =>
         "IInspectionBackend 接收磁盘图像或相机内存图像，返回判定、"
         + "叠加图和总体胶路图，不把算法类型写死在界面。";
@@ -104,7 +133,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             if (value is not null)
             {
                 SelectedResult = $"{value.FileName} · 等待输入后端";
-                if (!_suppressSelection)
+                if (!_suppressSelection && !IsAwaitingReview)
                     _ = InspectSelectedManuallyAsync();
             }
         }
@@ -163,12 +192,6 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _progressText, value);
     }
 
-    public int IntervalMs
-    {
-        get => _intervalMs;
-        set => SetProperty(ref _intervalMs, Math.Clamp(value, 100, 30000));
-    }
-
     public bool IsBusy
     {
         get => _isBusy;
@@ -191,6 +214,40 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         }
     }
 
+    public bool IsAwaitingReview
+    {
+        get => _isAwaitingReview;
+        private set
+        {
+            if (!SetProperty(ref _isAwaitingReview, value))
+                return;
+            RefreshCommands();
+        }
+    }
+
+    public bool IsReviewBusy
+    {
+        get => _isReviewBusy;
+        private set
+        {
+            if (!SetProperty(ref _isReviewBusy, value))
+                return;
+            RefreshCommands();
+        }
+    }
+
+    public string ReviewStatus
+    {
+        get => _reviewStatus;
+        private set => SetProperty(ref _reviewStatus, value);
+    }
+
+    public string ReviewDecisionText
+    {
+        get => _reviewDecisionText;
+        private set => SetProperty(ref _reviewDecisionText, value);
+    }
+
     public bool IsInputPanelVisible
     {
         get => _isInputPanelVisible;
@@ -203,10 +260,21 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _isSystemPanelVisible, value);
     }
 
+    public bool IsCameraPanelVisible
+    {
+        get => _isCameraPanelVisible;
+        private set => SetProperty(ref _isCameraPanelVisible, value);
+    }
+
     public async Task LoadFolderAsync(string folder)
     {
         CancelContinuous();
         CancelSingleInspection();
+        IsAwaitingReview = false;
+        IsReviewBusy = false;
+        ReviewStatus =
+            "从头连续执行完文件夹全部图片后，可选择人工确认结果";
+        ReviewDecisionText = "等待工件完成";
         var listing = FolderImageCatalog.Open(folder);
         var items = await Task.Run(() =>
             listing.ImagePaths
@@ -418,25 +486,33 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         _continuousCts = new CancellationTokenSource();
         var cancellationToken = _continuousCts.Token;
         IsContinuous = true;
-        var startIndex = SelectedImage is null
-            ? 0
-            : Math.Max(0, Images.IndexOf(SelectedImage));
+        ReviewDecisionText = "连续执行中，尚未形成人工确认结论";
+        ReviewStatus = "始终从文件夹第 1 张开始，逐张检测，无时间间隔";
         try
         {
-            for (var index = startIndex; index < Images.Count; index++)
+            for (var index = 0; index < Images.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var item = Images[index];
                 SetSelectedWithoutInspection(item);
                 await InspectCoreAsync(item, cancellationToken);
-                if (index + 1 < Images.Count)
-                    await Task.Delay(IntervalMs, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
             }
-            Status = $"连续输入完成，共检测 {Images.Count - startIndex} 张图片";
+            IsAwaitingReview = true;
+            ProgressText = $"{Images.Count} / {Images.Count} · 工件完成";
+            ReviewDecisionText = "工件连续检测完成，等待人工判断";
+            ReviewStatus =
+                $"已按文件名从第 1 张执行到第 {Images.Count} 张；"
+                + "请选择“通过”或“不通过”";
+            Status =
+                $"连续执行完成，共检测 {Images.Count} 张图片；"
+                + "工件结束，等待人工确认结果";
         }
         catch (OperationCanceledException)
         {
-            Status = "连续输入已停止";
+            ReviewDecisionText = "连续执行被手动停止，未形成工件结论";
+            ReviewStatus = "未执行到最后一张，不进入人工确认";
+            Status = "连续执行已手动停止，不视为工件完成";
         }
         finally
         {
@@ -459,6 +535,82 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         }
     }
 
+    private async Task SubmitReviewAsync(bool approve)
+    {
+        if (!IsAwaitingReview || IsReviewBusy)
+            return;
+
+        IsReviewBusy = true;
+        try
+        {
+            if (approve)
+            {
+                ReviewDecisionText = "人工判断：通过，正在清除本轮矩阵和历史";
+                ReviewStatus = "通过后会清空 OK/NG 矩阵、统计和本地 NG 历史";
+                await _clearApprovedWorkpiece();
+                IsAwaitingReview = false;
+                ReviewDecisionText = "人工确认：通过";
+                ReviewStatus =
+                    "已清除 OK/NG 矩阵、统计和本地 NG 历史；可开始下一工件";
+                Status = "人工确认通过：矩阵与本地 NG 历史已清除，可开始下一工件";
+                return;
+            }
+
+            var context = BuildReviewContext();
+            ReviewDecisionText = "人工判断：不通过，正在调用工控机信号接口";
+            await _industrialPcSignal.SendWorkpieceFailedAsync(context);
+            IsAwaitingReview = false;
+            if (_industrialPcSignal.IsConfigured)
+            {
+                ReviewDecisionText = "人工确认：不通过，工控机信号已发送";
+                ReviewStatus =
+                    "矩阵、统计和本地 NG 历史均保留；"
+                    + $"{_industrialPcSignal.DisplayName} 已调用";
+                Status = "人工确认不通过：已向工控机发送不通过信号，本轮数据保留";
+            }
+            else
+            {
+                ReviewDecisionText =
+                    "人工确认：不通过（工控机发送通道尚未配置）";
+                ReviewStatus =
+                    "矩阵、统计和本地 NG 历史均保留；"
+                    + "已调用 IIndustrialPcSignalSender 接口，"
+                    + "但当前占位实现未实际发送信号";
+                Status =
+                    "人工确认不通过：已调用工控机信号接口，"
+                    + "当前未配置实际发送通道；本轮矩阵和历史保留";
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ReviewDecisionText = approve
+                ? "确认通过失败"
+                : "确认不通过失败";
+            ReviewStatus =
+                $"人工确认动作未完成：{ex.Message}；仍可重新选择";
+            Status = ReviewStatus;
+        }
+        finally
+        {
+            IsReviewBusy = false;
+        }
+    }
+
+    private WorkpieceReviewContext BuildReviewContext()
+    {
+        var normalized = Images
+            .Select(item => item.Verdict.Trim().ToUpperInvariant())
+            .ToArray();
+        return new WorkpieceReviewContext(
+            FolderPath,
+            Images.Count,
+            normalized.Count(verdict => verdict == "OK"),
+            normalized.Count(verdict => verdict == "NG"),
+            normalized.Count(verdict => verdict is not "OK" and not "NG"),
+            normalized.Count(verdict => verdict == "ERROR"),
+            DateTimeOffset.Now);
+    }
+
     private void CancelContinuous()
     {
         if (_continuousCts is null)
@@ -479,12 +631,21 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     {
         IsInputPanelVisible = true;
         IsSystemPanelVisible = false;
+        IsCameraPanelVisible = false;
     }
 
     private void ShowSystemPanel()
     {
         IsInputPanelVisible = false;
         IsSystemPanelVisible = true;
+        IsCameraPanelVisible = false;
+    }
+
+    private void ShowCameraPanel()
+    {
+        IsInputPanelVisible = false;
+        IsSystemPanelVisible = false;
+        IsCameraPanelVisible = true;
     }
 
     private void RefreshCommands()
@@ -494,6 +655,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         InspectCurrentCommand.Refresh();
         StartContinuousCommand.Refresh();
         StopContinuousCommand.Refresh();
+        ApproveReviewCommand.Refresh();
+        RejectReviewCommand.Refresh();
     }
 
     private static byte VerdictCode(string verdict) =>

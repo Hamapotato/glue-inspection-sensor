@@ -20,6 +20,8 @@ try
     TestViewportSynchronization();
     TestDefectTypePresentation();
     TestInspectionStatistics();
+    await TestCameraMemoryFrameProtocolAsync();
+    TestCameraBridgeArguments();
     await TestMemoryFrameReceiverAsync();
     await TestMemoryFramePersistenceAsync(testRoot);
     await TestInputControllerAsync(testRoot);
@@ -138,6 +140,107 @@ static void TestInspectionStatistics()
         && new ResultMarker("NG").DisplayText == "NG"
         && new ResultMarker("UNKNOWN").DisplayText == "未知",
         "结果墙或缺陷类型显示文字错误");
+
+    statistics.Reset();
+    Assert(
+        statistics.TotalFrames == 0
+        && statistics.TotalFlaws == 0
+        && statistics.DefectCounts.Count == 0
+        && statistics.SuccessRate == 0,
+        "结果矩阵和统计未完全清零");
+}
+
+static async Task TestCameraMemoryFrameProtocolAsync()
+{
+    var packet = new byte[20];
+    Encoding.ASCII.GetBytes("GLUE").CopyTo(packet, 0);
+    BitConverter.GetBytes((uint)2).CopyTo(packet, 4);
+    BitConverter.GetBytes((uint)2).CopyTo(packet, 8);
+    BitConverter.GetBytes((uint)4).CopyTo(packet, 12);
+    packet[16] = 10;
+    packet[17] = 20;
+    packet[18] = 30;
+    packet[19] = 40;
+
+    using var stream = new MemoryStream(packet);
+    var image = await CameraMemoryFrameProtocol.ReadAsync(stream);
+    Assert(
+        image is not null
+        && image.Width == 2
+        && image.Height == 2
+        && image.Stride == 2
+        && image.PixelFormatCode == 1
+        && image.Pixels.SequenceEqual<byte>([10, 20, 30, 40]),
+        "GLUE 相机内存帧未正确解析为 Mono8 MemoryImage");
+    Assert(
+        await CameraMemoryFrameProtocol.ReadAsync(stream) is null,
+        "GLUE 相机帧 EOF 未返回空帧");
+
+    packet[0] = (byte)'X';
+    using var invalid = new MemoryStream(packet);
+    var rejected = false;
+    try
+    {
+        _ = await CameraMemoryFrameProtocol.ReadAsync(invalid);
+    }
+    catch (InvalidDataException)
+    {
+        rejected = true;
+    }
+    Assert(rejected, "非法 GLUE magic 未被拒绝");
+
+    packet[0] = (byte)'G';
+    BitConverter.GetBytes((uint)9).CopyTo(packet, 12);
+    using var invalidLength = new MemoryStream(packet);
+    rejected = false;
+    try
+    {
+        _ = await CameraMemoryFrameProtocol.ReadAsync(invalidLength);
+    }
+    catch (InvalidDataException)
+    {
+        rejected = true;
+    }
+    Assert(rejected, "非法 GLUE 帧长度未被拒绝");
+}
+
+static void TestCameraBridgeArguments()
+{
+    var workspace = WorkspaceLocator.Find();
+    Assert(workspace is not null, "相机桥测试找不到仓库根目录");
+    var bridge = new HikrobotCameraBridge(
+        new ViewerOptions
+        {
+            WorkspaceRoot = workspace,
+            CameraDevice = 1,
+            CameraFramesPerSecond = 12.5,
+            CameraExposureMicroseconds = 2500,
+            CameraGainDb = 1.5,
+        });
+    var external = bridge.CreateStartInfo(
+        CameraCaptureMode.ExternalLine2,
+        CameraTriggerEdge.FallingEdge);
+    var arguments = external.ArgumentList.ToArray();
+    Assert(
+        arguments.Any(argument =>
+            argument.EndsWith(
+                "camera_mvs_bridge.py",
+                StringComparison.OrdinalIgnoreCase))
+        && arguments.Contains("external")
+        && arguments.Contains("FallingEdge"),
+        "工控机模式未生成外部触发参数");
+    Assert(
+        arguments.Contains("12.5")
+        && arguments.Contains("2500")
+        && arguments.Contains("1.5"),
+        "相机帧率、曝光或增益参数未传递");
+
+    var single = bridge.CreateStartInfo(
+        CameraCaptureMode.SoftwareSingle,
+        CameraTriggerEdge.RisingEdge);
+    Assert(
+        single.ArgumentList.Contains("software-once"),
+        "拍一帧未使用 software-once 模式");
 }
 
 static async Task TestMemoryFrameReceiverAsync()
@@ -350,6 +453,8 @@ static async Task TestInputControllerAsync(string testRoot)
 
     var submitted = new List<MemoryFrame>();
     var fakeBackend = new FakeInspectionBackend(overlayPath, routeMapPath);
+    var industrialSignal = new FakeIndustrialPcSignalSender();
+    var approvedClearCount = 0;
     var options = new ViewerOptions
     {
         WorkspaceRoot = WorkspaceLocator.Find(),
@@ -363,7 +468,13 @@ static async Task TestInputControllerAsync(string testRoot)
         {
             submitted.Add(frame);
             return Task.CompletedTask;
-        });
+        },
+        clearApprovedWorkpiece: () =>
+        {
+            approvedClearCount++;
+            return Task.CompletedTask;
+        },
+        industrialPcSignal: industrialSignal);
     await controller.LoadTemplateAsync(routeMapPath);
     Assert(
         controller.HasTemplate
@@ -395,14 +506,52 @@ static async Task TestInputControllerAsync(string testRoot)
         && controller.Images[0].ResultText.Contains("BROKEN"),
         "控制端图片列表未更新检测结果");
 
+    controller.SelectedImage = controller.Images[1];
+    await WaitUntilAsync(
+        () => !controller.IsBusy && fakeBackend.RequestedImagePaths.Count >= 2,
+        "单击第二张图片未触发检测");
+    fakeBackend.RequestedImagePaths.Clear();
     var previousCount = submitted.Count;
     controller.StartContinuousCommand.Execute(null);
     await WaitUntilAsync(
-        () => !controller.IsContinuous && submitted.Count >= previousCount + 2,
-        "连续输入未遍历全部图片");
+        () => !controller.IsContinuous
+            && controller.IsAwaitingReview
+            && submitted.Count >= previousCount + 2,
+        "连续执行未遍历全部图片并进入人工确认");
     Assert(
         fakeBackend.CallCount >= 3,
         "连续输入没有逐张调用检测后端");
+    Assert(
+        fakeBackend.RequestedImagePaths.Count == 2
+        && fakeBackend.RequestedImagePaths[0] == "sample-001.png"
+        && fakeBackend.RequestedImagePaths[1] == "sample-002.png",
+        "连续执行未固定从第一张开始并按顺序执行到最后一张");
+    Assert(
+        controller.ReviewDecisionText.Contains("等待人工判断"),
+        "全部图片执行完成后未进入人工判断状态");
+
+    controller.ApproveReviewCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !controller.IsReviewBusy && !controller.IsAwaitingReview,
+        "人工确认通过未完成");
+    Assert(
+        approvedClearCount == 1 && industrialSignal.FailCount == 0,
+        "人工通过未清除本轮矩阵与历史，或错误发送了不通过信号");
+
+    fakeBackend.RequestedImagePaths.Clear();
+    controller.StartContinuousCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !controller.IsContinuous && controller.IsAwaitingReview,
+        "第二次连续执行未进入人工确认");
+    controller.RejectReviewCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !controller.IsReviewBusy && !controller.IsAwaitingReview,
+        "人工确认不通过未完成");
+    Assert(
+        industrialSignal.FailCount == 1
+        && industrialSignal.LastContext?.TotalImages == 2
+        && approvedClearCount == 1,
+        "人工不通过未调用工控机接口，或错误清除了矩阵与历史");
 
     var camera = new NotConfiguredCameraImageSource();
     Assert(!camera.IsConfigured, "未配置相机被错误标记为可用");
@@ -710,6 +859,7 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
     public string DisplayName => "测试检测后端";
     public int CallCount { get; private set; }
     public InspectionBackendRequest? LastRequest { get; private set; }
+    public List<string> RequestedImagePaths { get; } = [];
 
     public async Task<InspectionBackendResult> InspectAsync(
         InspectionBackendRequest request,
@@ -718,6 +868,11 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
     {
         CallCount++;
         LastRequest = request;
+        if (!string.IsNullOrWhiteSpace(request.ImagePath))
+        {
+            RequestedImagePaths.Add(
+                Path.GetFileName(request.ImagePath));
+        }
         await Task.Delay(15, cancellationToken);
         return new InspectionBackendResult(
             "NG",
@@ -727,5 +882,22 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
             [4],
             overlayPath,
             routeMapPath);
+    }
+}
+
+sealed class FakeIndustrialPcSignalSender : IIndustrialPcSignalSender
+{
+    public string DisplayName => "测试工控机信号接口";
+    public bool IsConfigured => true;
+    public int FailCount { get; private set; }
+    public WorkpieceReviewContext? LastContext { get; private set; }
+
+    public Task SendWorkpieceFailedAsync(
+        WorkpieceReviewContext context,
+        CancellationToken cancellationToken = default)
+    {
+        FailCount++;
+        LastContext = context;
+        return Task.CompletedTask;
     }
 }

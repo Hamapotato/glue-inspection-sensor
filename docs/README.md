@@ -26,6 +26,7 @@
 | [总体胶路与自研边缘对检测方案](algo/route-edge-pair-inspection-plan.md) | 脱离 VM 的理论胶路、百分比选段、动态卡尺、边缘对模型和局部拍摄数据方案 |
 | [自研总体胶路边缘对检测实现与使用](algo/route-edge-pair-inspection.md) | 已实现的数据生成、理论卡尺、边缘对、受限位姿、合成评测和当前边界 |
 | [总体胶路三套三档合成样本集](algo/route-sample-sets.md) | 三套独立模板、三档缺陷密度、位置覆盖、界面选择和模板路线校验 |
+| [相机电脑控制与工控机触发方案](algo/camera-control-modes-plan.md) | WPF 电脑软件触发、连续取景、工控机 Line2 外部触发、内存帧队列和硬件验收边界 |
 | [旋转扫描矩形量测](algo/scanline-measurement.md) | 沿胶条方向生成扫描窗、左右边缘点、中心曲线、断胶/宽度/弯曲判定 |
 
 ## 部署

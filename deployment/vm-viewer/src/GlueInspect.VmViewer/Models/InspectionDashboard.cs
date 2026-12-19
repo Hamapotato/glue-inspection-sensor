@@ -2,7 +2,7 @@ namespace GlueInspect.VmViewer.Models;
 
 /// <summary>
 /// 生产界面结果墙中的一个检测结果。
-/// 目前按查看器本次运行持续累计，工件轮次的清零规则待现场确认。
+/// 按当前工件轮次累计，人工确认通过或手动清理时清零。
 /// </summary>
 public sealed record ResultMarker(string Verdict)
 {
@@ -90,5 +90,16 @@ public sealed class InspectionStatistics
         {
             _defectCounts[0] = _defectCounts.GetValueOrDefault(0) + undeclared;
         }
+    }
+
+    /// <summary>清空当前工件轮次的矩阵统计，用于人工确认通过或手动清理。</summary>
+    public void Reset()
+    {
+        TotalFrames = 0;
+        OkFrames = 0;
+        NgFrames = 0;
+        UnknownFrames = 0;
+        TotalFlaws = 0;
+        _defectCounts.Clear();
     }
 }

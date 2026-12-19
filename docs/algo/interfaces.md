@@ -411,7 +411,29 @@ public sealed record InspectionBackendRequest(
 - 文件夹输入支持 PNG/JPG/BMP/TIFF 列表、单张点击和连续输入；
 - 界面可单独选择总体模板图片；Python 后端要求模板附近存在 `route.json`，
   并强制校验模板 `route_id` 与样本 `route_id` 一致，拒绝混用不同模板；
-- `NotConfiguredCameraImageSource` 明确报告相机 SDK 尚未配置，不报告虚假在线；
+- 海康相机控制由 WPF 启动 `scripts/camera_mvs_bridge.py` 实现，MVS SDK
+  采集的 Mono8 帧按 `GLUE | width:u32 | height:u32 | length:u32 | data`
+  返回，并直接转换为 `MemoryImage`；
+- 电脑模式支持软件触发一帧和 `TriggerMode=Off` 连续取景；连续取景只更新
+  原图预览，不调用检测后端、不累计结果墙和成功率；
+- 工控机模式固定使用 `TriggerSource=Line2`、`TriggerMode=On`、
+  `AcquisitionBurstFrameCount=1`、`TriggerCacheEnable=False`，支持
+  `RisingEdge/FallingEdge`；程序只等待，不发送软件触发；
+- 工控机帧进入容量为 2 的有界内存队列，随后调用
+  `IInspectionBackend.InspectAsync(CameraImage=...)`；不得先写输入图片；
+- 本地样本“从头连续执行”固定从第 1 张到末张，不插入帧间等待；完整跑完
+  才进入工件人工确认，中途停止不构成工件结束；
+- 人工确认通过时清空当前 OK/NG 矩阵、统计和本地 NG 历史；人工确认不通过
+  时保留这些数据，并调用：
+
+  ```csharp
+  Task IIndustrialPcSignalSender.SendWorkpieceFailedAsync(
+      WorkpieceReviewContext context,
+      CancellationToken cancellationToken = default);
+  ```
+
+  默认 `ReservedIndustrialPcSignalSender.IsConfigured=false`，界面必须明确
+  显示接口已调用但尚未配置实际工控机通道；
 - 单帧结果统一携带 `original`、`caliper/overlay` 和可选 `route_map` 三张内存图；
 - 总体胶路图由理论路线、当前卡尺范围和缺陷 `s_start/s_end` 绘制；
 - NG 历史在存在第三张图时额外保存 `route-map.png`。
@@ -422,4 +444,5 @@ public sealed record InspectionBackendRequest(
 
 当前 Python 后端只接受生成数据集中的局部图，并从同 ID `labels` 和
 `masks/glue` 读取相机变换与真值分割掩膜。任意实拍目录或相机 `MemoryImage`
-必须等真实 `GlueSegmenter` 推理适配完成后才能接入，不能回退为伪造结果。
+必须等真实 `GlueSegmenter` 推理适配完成后才能完成缺陷检测。当前工控机帧会
+真实进入检测入口，但后端明确返回 `UNKNOWN` 和原因，不能回退为伪造结果。

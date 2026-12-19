@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,6 +19,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 {
     private readonly ViewerOptions _options;
     private readonly HistoryStore _historyStore;
+    private readonly IInspectionBackend _inspectionBackend;
+    private readonly Channel<CapturedCameraFrame> _cameraInspectionQueue;
+    private readonly CancellationTokenSource _lifetimeCancellation = new();
+    private readonly Task _cameraInspectionConsumer;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
     private readonly InspectionStatistics _statistics = new();
     private BitmapSource? _originalImage;
@@ -52,16 +57,35 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private HistoryRecord? _selectedHistory;
     private bool _clearInProgress;
     private bool _disposed;
+    private long _cameraFramesQueued;
+    private long _cameraFramesDropped;
+    private long _cameraFrameSequence;
 
     public MemoryMainViewModel(ViewerOptions options)
     {
         _options = options;
         _historyStore = new HistoryStore(options.HistoryFolder);
-        var backend = new PythonRouteInspectionBackend(options);
+        _inspectionBackend = new PythonRouteInspectionBackend(options);
         Controller = new InputControllerViewModel(
             options,
-            backend,
-            SubmitFrameAsync);
+            _inspectionBackend,
+            SubmitFrameAsync,
+            clearApprovedWorkpiece: ClearApprovedWorkpieceAsync,
+            industrialPcSignal: new ReservedIndustrialPcSignalSender());
+        _cameraInspectionQueue = Channel.CreateBounded<CapturedCameraFrame>(
+            new BoundedChannelOptions(2)
+            {
+                SingleReader = true,
+                SingleWriter = true,
+                FullMode = BoundedChannelFullMode.DropWrite,
+            },
+            itemDropped: _ => Interlocked.Increment(
+                ref _cameraFramesDropped));
+        _cameraInspectionConsumer = ConsumeCameraInspectionQueueAsync();
+        CameraControl = new CameraControlViewModel(
+            options,
+            SubmitCameraPreviewAsync,
+            QueueIndustrialCameraFrameAsync);
         OpenHistoryFolderCommand = new RelayCommand(OpenHistoryFolder);
         RefreshHistoryCommand = new RelayCommand(RefreshHistory);
         ClearHistoryCommand = new RelayCommand(
@@ -75,6 +99,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public ObservableCollection<ResultMarker> ResultMarkers { get; } = [];
     public ObservableCollection<DefectTypeCount> DefectStatistics { get; } = [];
     public InputControllerViewModel Controller { get; }
+    public CameraControlViewModel CameraControl { get; }
 
     public RelayCommand OpenHistoryFolderCommand { get; }
     public RelayCommand RefreshHistoryCommand { get; }
@@ -227,7 +252,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public bool IsHistoryMode => _historyMode;
 
     public string InputModeDetail =>
-        "TCP 监听未启用 · 文件夹 / 相机接口 / 自研检测";
+        "TCP 监听未启用 · 文件夹 / 相机控制 / 自研检测";
 
     public Task StartAsync()
     {
@@ -239,6 +264,245 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     /// <summary>接收控制端生成的内存帧，与 VM TCP 帧共用同一展示和历史链路。</summary>
     public Task SubmitFrameAsync(MemoryFrame frame) =>
         ProcessFrameOnUiThreadAsync(frame);
+
+    /// <summary>
+    /// 电脑控制拍摄只更新原图预览，不送入检测、不累计结果墙和成功率。
+    /// </summary>
+    public Task SubmitCameraPreviewAsync(
+        MemoryImage image,
+        long timestampUnixMs,
+        string sourceLabel) =>
+        RunOnUiThreadAsync(
+            () => ApplyCameraPreviewAsync(
+                image,
+                timestampUnixMs,
+                sourceLabel));
+
+    /// <summary>
+    /// 工控机外部触发帧进入内存队列；采集线程不等待检测完成。
+    /// </summary>
+    public Task QueueIndustrialCameraFrameAsync(
+        CapturedCameraFrame frame)
+    {
+        Interlocked.Increment(ref _cameraFramesQueued);
+        if (!_cameraInspectionQueue.Writer.TryWrite(frame))
+            Interlocked.Increment(ref _cameraFramesDropped);
+        return Task.CompletedTask;
+    }
+
+    private async Task ConsumeCameraInspectionQueueAsync()
+    {
+        try
+        {
+            await foreach (var frame in _cameraInspectionQueue.Reader
+                               .ReadAllAsync(_lifetimeCancellation.Token))
+            {
+                try
+                {
+                    var result = await _inspectionBackend.InspectAsync(
+                        new InspectionBackendRequest(
+                            frame.FrameName,
+                            ImagePath: null,
+                            CameraImage: frame.Image,
+                            TemplatePath:
+                            Controller.TemplateSelectionPath),
+                        _options.ControllerOutputFolder,
+                        _lifetimeCancellation.Token);
+                    var overlay = MemoryImageFileLoader.Load(
+                        result.OverlayPath);
+                    var routeMap = MemoryImageFileLoader.Load(
+                        result.RouteMapPath);
+                    await ProcessFrameOnUiThreadAsync(
+                        new MemoryFrame(
+                            unchecked((ulong)Interlocked.Increment(
+                                ref _cameraFrameSequence)),
+                            frame.TimestampUnixMs,
+                            VerdictCode(result.Verdict),
+                            result.FlawCount,
+                            result.DefectTypes,
+                            frame.Image,
+                            overlay,
+                            routeMap,
+                            frame.FrameName));
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    await ApplyCameraUnknownAsync(
+                        frame,
+                        ex.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private Task ApplyCameraPreviewAsync(
+        MemoryImage image,
+        long timestampUnixMs,
+        string sourceLabel)
+    {
+        var dispatcher = Application.Current.Dispatcher;
+        if (dispatcher.CheckAccess())
+            return ProcessPreviewAsync();
+        return dispatcher
+            .InvokeAsync(new Func<Task>(ProcessPreviewAsync))
+            .Task
+            .Unwrap();
+
+        async Task ProcessPreviewAsync()
+        {
+            await _operationGate.WaitAsync();
+            try
+            {
+                var original = MemoryImageConverter.ToBitmapSource(image);
+                var localTime = DateTimeOffset
+                    .FromUnixTimeMilliseconds(timestampUnixMs)
+                    .ToLocalTime();
+                _lastLiveOriginalImage = original;
+                _lastLiveCaliperImage = null;
+                _lastLiveRouteMapImage = null;
+                _lastLiveOriginalName =
+                    $"{sourceLabel} · {image.Width}×{image.Height} "
+                    + image.PixelFormatText;
+                _lastLiveCaliperName = "电脑控制预览不执行检测";
+                _lastLiveRouteMapName = "电脑控制预览没有总体胶路图";
+                _lastLiveVerdict = "UNKNOWN";
+                _lastLiveVerdictSubText =
+                    $"电脑控制实时预览 · {localTime:HH:mm:ss.fff}";
+                _lastLiveDefectSummaryText = "当前帧未送入检测程序";
+                _lastLiveVerdictBrush = VerdictBrushFor("UNKNOWN");
+                if (!_historyMode)
+                {
+                    OriginalImage = original;
+                    CaliperImage = null;
+                    RouteMapImage = null;
+                    OriginalName = _lastLiveOriginalName;
+                    CaliperName = _lastLiveCaliperName;
+                    RouteMapName = _lastLiveRouteMapName;
+                    SetDisplayedVerdict(
+                        _lastLiveVerdict,
+                        _lastLiveVerdictSubText,
+                        _lastLiveDefectSummaryText,
+                        _lastLiveVerdictBrush);
+                }
+                RaisePropertyChanged(nameof(LiveDefectSummaryText));
+                LastUpdate = localTime.ToString(
+                    "yyyy-MM-dd HH:mm:ss",
+                    CultureInfo.CurrentCulture);
+                Status =
+                    $"{sourceLabel} · {image.Width}×{image.Height} "
+                    + image.PixelFormatText
+                    + " · 仅显示，不检测、不计入结果墙";
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Status = $"相机预览解码失败：{ex.Message}";
+            }
+            finally
+            {
+                _operationGate.Release();
+            }
+        }
+    }
+
+    private Task ApplyCameraUnknownAsync(
+        CapturedCameraFrame frame,
+        string reason)
+    {
+        var dispatcher = Application.Current.Dispatcher;
+        if (dispatcher.CheckAccess())
+            return ApplyOnUiAsync();
+        return dispatcher
+            .InvokeAsync(new Func<Task>(ApplyOnUiAsync))
+            .Task
+            .Unwrap();
+
+        async Task ApplyOnUiAsync()
+        {
+            await _operationGate.WaitAsync();
+            try
+            {
+                var original = MemoryImageConverter.ToBitmapSource(
+                    frame.Image);
+                var localTime = DateTimeOffset
+                    .FromUnixTimeMilliseconds(frame.TimestampUnixMs)
+                    .ToLocalTime();
+                var detail =
+                    $"工控机触发帧 {frame.FrameName} 已从内存送入检测入口；"
+                    + $"当前后端不可用：{reason}";
+                _lastLiveOriginalImage = original;
+                _lastLiveCaliperImage = null;
+                _lastLiveRouteMapImage = null;
+                _lastLiveOriginalName =
+                    $"工控机触发 · {frame.Image.Width}×{frame.Image.Height} "
+                    + frame.Image.PixelFormatText;
+                _lastLiveCaliperName = "真实相机检测叠加图尚未接入";
+                _lastLiveRouteMapName = "当前帧没有总体胶路图";
+                _lastLiveVerdict = "UNKNOWN";
+                _lastLiveVerdictSubText =
+                    $"内存帧 · {localTime:HH:mm:ss.fff} · 待接入实拍分割";
+                _lastLiveDefectSummaryText = detail;
+                _lastLiveVerdictBrush = VerdictBrushFor("UNKNOWN");
+                FrameCount++;
+                RecordDashboardResult("UNKNOWN", [], 0);
+                if (!_historyMode)
+                {
+                    OriginalImage = original;
+                    CaliperImage = null;
+                    RouteMapImage = null;
+                    OriginalName = _lastLiveOriginalName;
+                    CaliperName = _lastLiveCaliperName;
+                    RouteMapName = _lastLiveRouteMapName;
+                    SetDisplayedVerdict(
+                        _lastLiveVerdict,
+                        _lastLiveVerdictSubText,
+                        _lastLiveDefectSummaryText,
+                        _lastLiveVerdictBrush);
+                }
+                RaisePropertyChanged(nameof(LiveDefectSummaryText));
+                LastUpdate = localTime.ToString(
+                    "yyyy-MM-dd HH:mm:ss",
+                    CultureInfo.CurrentCulture);
+                Status =
+                    $"工控机帧已入队并调用检测入口 · 队列累计 "
+                    + $"{Interlocked.Read(ref _cameraFramesQueued)} · 丢弃 "
+                    + $"{Interlocked.Read(ref _cameraFramesDropped)} · {detail}";
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                Status = $"工控机相机帧处理失败：{ex.Message}";
+            }
+            finally
+            {
+                _operationGate.Release();
+            }
+        }
+    }
+
+    private static Task RunOnUiThreadAsync(Func<Task> action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            return action();
+        return dispatcher
+            .InvokeAsync(action)
+            .Task
+            .Unwrap();
+    }
+
+    private static byte VerdictCode(string verdict) =>
+        verdict.ToUpperInvariant() switch
+        {
+            "OK" => 0,
+            "NG" => 1,
+            _ => 2,
+        };
 
     /// <summary>仅用于界面截图预览，不创建检测历史。</summary>
     public void ApplyResult(string verdict)
@@ -368,26 +632,56 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         if (_clearInProgress)
             return;
 
-        _clearInProgress = true;
-        ClearHistoryCommand.Refresh();
         try
         {
             var confirmation = MessageBox.Show(
-                "将永久删除以下目录中的全部 NG 历史记录和缺陷图片：\n\n"
+                "将永久删除以下目录中的全部 NG 历史记录和缺陷图片，"
+                + "并清空当前 OK/NG 矩阵、成功率和缺陷统计：\n\n"
                 + $"{_historyStore.RootDirectory}\n\n"
-                + "当前实时画面不会被清空。此操作无法撤销，是否继续？",
-                "清除 NG 历史记录",
+                + "当前原图画面不会被清空。此操作无法撤销，是否继续？",
+                "清除矩阵与 NG 历史",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
                 MessageBoxResult.No);
             if (confirmation != MessageBoxResult.Yes)
                 return;
 
+            await ClearRoundAndHistoryCoreAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"清除矩阵与历史失败：{ex.Message}";
+        }
+    }
+
+    /// <summary>人工确认通过后无需二次确认，清除本轮矩阵和本地 NG 历史。</summary>
+    public Task ClearApprovedWorkpieceAsync() =>
+        ClearRoundAndHistoryCoreAsync();
+
+    private async Task<CleanupResult> ClearRoundAndHistoryCoreAsync()
+    {
+        if (_clearInProgress)
+            throw new InvalidOperationException("已有清理操作正在执行");
+
+        _clearInProgress = true;
+        ClearHistoryCommand.Refresh();
+        try
+        {
             await _operationGate.WaitAsync();
             try
             {
-                Status = "正在清除 NG 历史记录…";
-                var result = await _historyStore.ClearAllAsync();
+                Status = "正在清除 OK/NG 矩阵和本地 NG 历史…";
+                CleanupResult? cleanup = null;
+                Exception? historyFailure = null;
+                try
+                {
+                    cleanup = await _historyStore.ClearAllAsync();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    historyFailure = ex;
+                }
+
                 HistoryRecords.Clear();
                 HistoryCount = "0";
                 _historyMode = false;
@@ -395,13 +689,23 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
                 RaisePropertyChanged(nameof(IsHistoryMode));
                 RaisePropertyChanged(nameof(SelectedHistory));
                 ReturnToLive();
-                Status = result.HasFailures
-                    ? $"清理完成，但有 {result.FailedPaths.Count} 个文件无法删除"
-                    : $"已清除 {result.DeletedCount} 个历史项目";
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Status = $"清除历史失败：{ex.Message}";
+                ClearResultWallAndStatistics();
+
+                if (historyFailure is not null)
+                {
+                    throw new IOException(
+                        $"矩阵已清除，但 NG 历史删除失败：{historyFailure.Message}",
+                        historyFailure);
+                }
+                if (cleanup is null)
+                    throw new InvalidOperationException("历史清理未返回结果");
+
+                Status = cleanup.HasFailures
+                    ? $"矩阵与统计已清除；NG 历史中有 "
+                        + $"{cleanup.FailedPaths.Count} 个文件无法删除"
+                    : $"已清除 OK/NG 矩阵、统计和 "
+                        + $"{cleanup.DeletedCount} 个 NG 历史项目";
+                return cleanup;
             }
             finally
             {
@@ -413,6 +717,24 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             _clearInProgress = false;
             ClearHistoryCommand.Refresh();
         }
+    }
+
+    private void ClearResultWallAndStatistics()
+    {
+        ResultMarkers.Clear();
+        DefectStatistics.Clear();
+        _statistics.Reset();
+        FrameCount = 0;
+        LastUpdate = "—";
+        RaisePropertyChanged(nameof(ResultWallCountText));
+        RaisePropertyChanged(nameof(HasResults));
+        RaisePropertyChanged(nameof(HasDefects));
+        RaisePropertyChanged(nameof(SuccessRateText));
+        RaisePropertyChanged(nameof(TotalFrames));
+        RaisePropertyChanged(nameof(OkCount));
+        RaisePropertyChanged(nameof(NgCount));
+        RaisePropertyChanged(nameof(UnknownCount));
+        RaisePropertyChanged(nameof(TotalFlawCount));
     }
 
     private void ShowHistory(HistoryRecord record)
@@ -560,7 +882,11 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        CameraControl.Dispose();
+        _lifetimeCancellation.Cancel();
+        _cameraInspectionQueue.Writer.TryComplete();
         Controller.Dispose();
+        _lifetimeCancellation.Dispose();
         _operationGate.Dispose();
     }
 }

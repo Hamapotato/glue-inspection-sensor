@@ -27,6 +27,13 @@ public partial class App : Application
         await _viewModel.StartAsync();
         if (!string.IsNullOrWhiteSpace(options.InitialInputFolder))
             await _viewModel.Controller.LoadFolderAsync(options.InitialInputFolder);
+        if (string.Equals(
+                options.InitialPanel,
+                "camera",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            _viewModel.Controller.ShowCameraPanelCommand.Execute(null);
+        }
 
         if (options.ScreenshotPath is null)
         {
@@ -105,6 +112,12 @@ public sealed record ViewerOptions
     public string? InitialInputFolder { get; init; }
     public string PythonExecutable { get; init; } = "py";
     public string[] PythonPrefixArguments { get; init; } = ["-3"];
+    public string? InitialPanel { get; init; }
+    public int CameraDevice { get; init; }
+    public double CameraFramesPerSecond { get; init; } = 10.0;
+    public double? CameraExposureMicroseconds { get; init; }
+    public double? CameraGainDb { get; init; }
+    public string? CameraSdkPath { get; init; }
 
     public static ViewerOptions Parse(string[] args)
     {
@@ -127,6 +140,43 @@ public sealed record ViewerOptions
         var matchWindow = 2000;
         if (map.TryGetValue("match-window-ms", out var matchText) && int.TryParse(matchText, out var parsedMatchWindow))
             matchWindow = Math.Clamp(parsedMatchWindow, 100, 30000);
+        var cameraDevice = 0;
+        if (map.TryGetValue("camera-device", out var deviceText)
+            && int.TryParse(deviceText, out var parsedDevice))
+        {
+            cameraDevice = Math.Max(0, parsedDevice);
+        }
+        var cameraFps = 10.0;
+        if (map.TryGetValue("camera-fps", out var fpsText)
+            && double.TryParse(
+                fpsText,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedFps)
+            && parsedFps > 0)
+        {
+            cameraFps = Math.Clamp(parsedFps, 0.1, 500.0);
+        }
+        double? cameraExposure = null;
+        if (map.TryGetValue("camera-exposure-us", out var exposureText)
+            && double.TryParse(
+                exposureText,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedExposure))
+        {
+            cameraExposure = Math.Max(0.0, parsedExposure);
+        }
+        double? cameraGain = null;
+        if (map.TryGetValue("camera-gain-db", out var gainText)
+            && double.TryParse(
+                gainText,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedGain))
+        {
+            cameraGain = parsedGain;
+        }
 
         return new ViewerOptions
         {
@@ -145,6 +195,12 @@ public sealed record ViewerOptions
                 ?? Services.WorkspaceLocator.Find(),
             InitialInputFolder = map.GetValueOrDefault("input-folder"),
             PythonExecutable = map.GetValueOrDefault("python") ?? "py",
+            InitialPanel = map.GetValueOrDefault("initial-panel"),
+            CameraDevice = cameraDevice,
+            CameraFramesPerSecond = cameraFps,
+            CameraExposureMicroseconds = cameraExposure,
+            CameraGainDb = cameraGain,
+            CameraSdkPath = map.GetValueOrDefault("camera-sdk"),
         };
     }
 }
