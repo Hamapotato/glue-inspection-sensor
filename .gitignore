@@ -1,6 +1,7 @@
 # Local-only third-party reference documents
 references/source/
 /*.pdf
+docs/hardware/assets/hikrobot-usb3-manual-*.png
 
 # Temporary and generated files
 .cache/
