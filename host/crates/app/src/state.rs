@@ -180,9 +180,9 @@ impl AppState {
         self.refresh_stats();
     }
 
-    pub fn detect_all(&mut self) -> usize {
+    pub fn detect_all(&mut self) -> Vec<FrameResult> {
         let insp = self.inspector();
-        let mut count = 0;
+        let mut results = Vec::new();
         for (i, path) in self.files.iter().enumerate() {
             let Ok(img) = GrayImage::from_file(path) else {
                 continue;
@@ -199,15 +199,15 @@ impl AppState {
                 r.decision.width_mm,
                 r.timings.total_ms,
             );
-            count += 1;
             if i == self.current {
-                self.result = Some(r);
+                self.result = Some(r.clone());
             }
+            results.push(r);
         }
-        self.status = format!("批量检测完成：{count} 张");
+        self.status = format!("批量检测完成：{} 张", results.len());
         self.refresh_history();
         self.refresh_stats();
-        count
+        results
     }
 
     pub fn refresh_history(&mut self) {

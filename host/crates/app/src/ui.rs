@@ -7,6 +7,7 @@ use glue_core::{FrameResult, VerdictCode};
 use glue_vision::GrayImage;
 
 use crate::camera::{CamMsg, CameraWorker};
+use crate::dashboard::{DashboardState, DashboardVerdict};
 use crate::state::{AppState, Page};
 
 const BG: Color32 = Color32::from_rgb(244, 246, 249);
@@ -33,6 +34,7 @@ pub struct HostApp {
     cam_error: Option<String>,
     cam_frames: u64,
     cam_fps: f32,
+    dashboard: DashboardState,
 }
 
 impl HostApp {
@@ -41,6 +43,8 @@ impl HostApp {
         install_style(&cc.egui_ctx);
         let mut st = AppState::new();
         st.scan();
+        st.refresh_history();
+        st.refresh_stats();
         Self {
             st,
             page: Page::Inspect,
@@ -54,6 +58,7 @@ impl HostApp {
             cam_error: None,
             cam_frames: 0,
             cam_fps: 0.0,
+            dashboard: DashboardState::default(),
         }
     }
 
@@ -79,14 +84,28 @@ impl HostApp {
             self.st.load_current();
         }
         if detect {
-            self.st.detect_current();
+            self.detect_current_and_record();
         }
         if batch {
-            self.st.detect_all();
+            self.detect_all_and_record();
         }
         if refresh {
             self.st.refresh_history();
             self.st.refresh_stats();
+        }
+    }
+
+    fn detect_current_and_record(&mut self) {
+        self.st.detect_current();
+        if let Some(result) = self.st.result.as_ref() {
+            self.dashboard.record(result);
+        }
+    }
+
+    fn detect_all_and_record(&mut self) {
+        let results = self.st.detect_all();
+        for result in &results {
+            self.dashboard.record(result);
         }
     }
 
@@ -100,6 +119,20 @@ impl HostApp {
         let color = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &rgba);
         self.texture = Some(ctx.load_texture(key.clone(), color, egui::TextureOptions::LINEAR));
         self.tex_key = key;
+    }
+
+    fn ensure_camera_texture(&mut self, ctx: &egui::Context) {
+        let Some((img, _, seq)) = self.cam_latest.as_ref() else {
+            return;
+        };
+        if self.cam_tex.is_some() && self.cam_tex_seq == *seq {
+            return;
+        }
+        let rgba: Vec<u8> = img.data.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        let color = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &rgba);
+        self.cam_tex =
+            Some(ctx.load_texture(format!("cam-{seq}"), color, egui::TextureOptions::LINEAR));
+        self.cam_tex_seq = *seq;
     }
 
     fn nav(&mut self, ctx: &egui::Context) {
@@ -124,7 +157,7 @@ impl HostApp {
                 ui.add_space(16.0);
                 for (p, label) in [
                     (Page::Inspect, "检测"),
-            (Page::Camera, "相机"),
+                    (Page::Camera, "相机"),
                     (Page::Recipe, "配方"),
                     (Page::History, "历史"),
                     (Page::Stats, "统计"),
@@ -158,7 +191,7 @@ impl HostApp {
 
     fn top_bar(&mut self, ctx: &egui::Context) {
         let title = match self.page {
-            Page::Inspect => "检测",
+            Page::Inspect => "涂胶在线检测工作台",
             Page::Camera => "相机检测",
             Page::Recipe => "配方",
             Page::History => "历史记录",
@@ -228,7 +261,6 @@ impl HostApp {
             });
     }
 
-
     fn camera_start(&mut self, ctx: &egui::Context) {
         if self.cam.is_some() {
             return;
@@ -267,6 +299,7 @@ impl HostApp {
         for m in msgs {
             match m {
                 CamMsg::Frame { img, result, seq } => {
+                    self.dashboard.record(&result);
                     self.cam_frames += 1;
                     let secs = self
                         .cam
@@ -290,7 +323,6 @@ impl HostApp {
     }
 
     fn camera_page(&mut self, ui: &mut egui::Ui) {
-        self.camera_poll();
         egui::Frame::default()
             .fill(Color32::WHITE)
             .inner_margin(12)
@@ -331,23 +363,10 @@ impl HostApp {
                 .show(ui, |ui| {
                     let h = img_w * 0.75;
                     ui.set_min_size(egui::vec2(img_w - 16.0, h));
-                    if let Some((img, _, seq)) = &self.cam_latest {
-                        if self.cam_tex.is_none() || self.cam_tex_seq != *seq {
-                            let mut rgba = Vec::with_capacity(img.data.len() * 4);
-                            for &v in &img.data {
-                                rgba.extend_from_slice(&[v, v, v, 255]);
-                            }
-                            let color = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &rgba);
-                            self.cam_tex = Some(ui.ctx().load_texture(
-                                format!("cam-{seq}"),
-                                color,
-                                egui::TextureOptions::LINEAR,
-                            ));
-                            self.cam_tex_seq = *seq;
-                        }
-                        if let Some(tex) = &self.cam_tex {
-                            ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(img_w - 16.0, h)));
-                        }
+                    if let Some(tex) = &self.cam_tex {
+                        ui.add(
+                            egui::Image::new(tex).fit_to_exact_size(egui::vec2(img_w - 16.0, h)),
+                        );
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label(
@@ -389,10 +408,72 @@ impl HostApp {
     }
 
     fn inspect_page(&mut self, ui: &mut egui::Ui) {
+        self.dashboard_toolbar(ui);
+        ui.add_space(8.0);
+
+        let mut history_to_open = None;
+        {
+            let camera_active = self.cam.is_some() && self.cam_latest.is_some();
+            let view = if camera_active {
+                let (img, result, seq) = self
+                    .cam_latest
+                    .as_ref()
+                    .expect("camera_active 已确认存在最新帧");
+                DashboardImageView {
+                    texture_id: self.cam_tex.as_ref().map(|texture| texture.id()),
+                    width: img.w,
+                    height: img.h,
+                    result: Some(result),
+                    name: format!("相机实时帧 #{seq}"),
+                }
+            } else if let (Some(img), Some(texture)) =
+                (self.st.image.as_ref(), self.texture.as_ref())
+            {
+                let name = self
+                    .st
+                    .files
+                    .get(self.st.current)
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("当前图像")
+                    .to_string();
+                DashboardImageView {
+                    texture_id: Some(texture.id()),
+                    width: img.w,
+                    height: img.h,
+                    result: self.st.result.as_ref(),
+                    name,
+                }
+            } else {
+                DashboardImageView {
+                    texture_id: None,
+                    width: 0,
+                    height: 0,
+                    result: None,
+                    name: "暂无图像".to_string(),
+                }
+            };
+
+            draw_dashboard(
+                ui,
+                &view,
+                &self.dashboard,
+                &self.st.history,
+                &mut history_to_open,
+            );
+        }
+
+        if let Some(id) = history_to_open {
+            self.selected = Some(id);
+            self.page = Page::History;
+        }
+    }
+
+    fn dashboard_toolbar(&mut self, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style())
             .fill(Color32::WHITE)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new("图像目录").size(13.0).color(MUTED));
                     ui.add(egui::TextEdit::singleline(&mut self.st.dir).desired_width(320.0));
                     if ui.button("扫描").clicked() {
@@ -401,6 +482,7 @@ impl HostApp {
                     ui.separator();
                     let has_prev = self.st.current > 0;
                     let has_next = self.st.current + 1 < self.st.files.len();
+                    let has_images = !self.st.files.is_empty();
                     if ui
                         .add_enabled(has_prev, egui::Button::new("◀ 上一张"))
                         .clicked()
@@ -416,10 +498,10 @@ impl HostApp {
                         self.st.load_current();
                     }
                     if ui
-                        .add_enabled(has_next, egui::Button::new("批量检测"))
+                        .add_enabled(has_images, egui::Button::new("批量检测"))
                         .clicked()
                     {
-                        self.st.detect_all();
+                        self.detect_all_and_record();
                     }
                     ui.separator();
                     if ui
@@ -430,159 +512,10 @@ impl HostApp {
                         )
                         .clicked()
                     {
-                        self.st.detect_current();
+                        self.detect_current_and_record();
                     }
                 });
             });
-        ui.add_space(8.0);
-
-        ui.horizontal_top(|ui| {
-            self.image_view(ui);
-            ui.add_space(8.0);
-            self.result_panel(ui);
-        });
-    }
-
-    fn image_view(&mut self, ui: &mut egui::Ui) {
-        let Some(img) = &self.st.image else {
-            egui::Frame::default()
-                .fill(Color32::from_rgb(229, 231, 235))
-                .inner_margin(40.0)
-                .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new("请先在上方输入目录并点「扫描」")
-                            .size(16.0)
-                            .color(MUTED),
-                    );
-                    ui.label(
-                        egui::RichText::new("默认目录：../outputs/rust_samples")
-                            .size(12.0)
-                            .color(MUTED),
-                    );
-                });
-            return;
-        };
-        let (iw, ih) = (img.w as f32, img.h as f32);
-        let avail_w = (ui.available_width() - 300.0).max(320.0);
-        let scale = (avail_w / iw).min(620.0 / ih).max(0.05);
-        let size = egui::vec2(iw * scale, ih * scale);
-        let Some(tex_id) = self.texture.as_ref().map(|t| t.id()) else {
-            return;
-        };
-        egui::Frame::default()
-            .fill(Color32::from_rgb(17, 24, 39))
-            .inner_margin(10.0)
-            .show(ui, |ui| {
-                let resp = ui.add(egui::Image::new((tex_id, size)).fit_to_exact_size(size));
-                if let Some(r) = &self.st.result {
-                    let painter = ui.painter_at(resp.rect);
-                    draw_overlay(&painter, resp.rect, r, scale);
-                }
-            });
-        let _ = GrayImage::new(1, 1, 0);
-    }
-
-    fn result_panel(&mut self, ui: &mut egui::Ui) {
-        ui.vertical(|ui| {
-            ui.set_width(280.0);
-            if let Some(r) = &self.st.result {
-                let color = verdict_color(r.decision.code);
-                egui::Frame::group(ui.style())
-                    .fill(Color32::WHITE)
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new("检测结果").size(13.0).color(MUTED));
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(r.decision.code.as_str())
-                                .size(22.0)
-                                .strong()
-                                .color(Color32::WHITE)
-                                .background_color(color),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(&r.decision.message)
-                                .size(14.0)
-                                .color(TEXT),
-                        );
-                        if let Some(m) = &r.measure {
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "宽度  {:.2} mm",
-                                    m.width_mm.unwrap_or(0.0)
-                                ))
-                                .size(20.0)
-                                .strong(),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "面积 {:.0} px ｜ 长度 {:.0} px",
-                                    m.area_px, m.length_px
-                                ))
-                                .size(12.0)
-                                .color(MUTED),
-                            );
-                        }
-                    });
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style())
-                    .fill(Color32::WHITE)
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new("耗时").size(13.0).color(MUTED));
-                        ui.label(
-                            egui::RichText::new(format!("总计 {:.1} ms", r.timings.total_ms))
-                                .size(18.0)
-                                .strong(),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "定位 {:.1} ms ｜ 量测 {:.1} ms",
-                                r.timings.locate_ms, r.timings.measure_ms
-                            ))
-                            .size(12.0)
-                            .color(MUTED),
-                        );
-                    });
-            } else {
-                egui::Frame::group(ui.style())
-                    .fill(Color32::WHITE)
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new("尚未检测").size(16.0).color(MUTED));
-                        ui.label(
-                            egui::RichText::new("点「检测当前」或按空格")
-                                .size(12.0)
-                                .color(MUTED),
-                        );
-                    });
-            }
-            if !self.st.history.is_empty() {
-                ui.add_space(8.0);
-                egui::Frame::group(ui.style())
-                    .fill(Color32::WHITE)
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new("最近记录").size(13.0).color(MUTED));
-                        for r in self.st.history.iter().take(5) {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&r.file).size(12.0));
-                                ui.colored_label(
-                                    verdict_color_by_name(&r.verdict),
-                                    egui::RichText::new(&r.verdict).size(12.0),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        r.width_mm
-                                            .map(|w| format!("{w:.2} mm"))
-                                            .unwrap_or_default(),
-                                    )
-                                    .size(12.0)
-                                    .color(MUTED),
-                                );
-                            });
-                        }
-                    });
-            }
-        });
     }
 
     fn recipe_page(&mut self, ui: &mut egui::Ui) {
@@ -866,7 +799,9 @@ impl HostApp {
 impl eframe::App for HostApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_shortcuts(ctx);
+        self.camera_poll();
         self.ensure_texture(ctx);
+        self.ensure_camera_texture(ctx);
         self.nav(ctx);
         self.top_bar(ctx);
         self.bottom(ctx);
@@ -881,6 +816,463 @@ impl eframe::App for HostApp {
                 Page::Settings => self.settings_page(ui),
             });
     }
+}
+
+struct DashboardImageView<'a> {
+    texture_id: Option<egui::TextureId>,
+    width: usize,
+    height: usize,
+    result: Option<&'a FrameResult>,
+    name: String,
+}
+
+fn draw_dashboard(
+    ui: &mut egui::Ui,
+    view: &DashboardImageView<'_>,
+    dashboard: &DashboardState,
+    history: &[glue_store::Record],
+    history_to_open: &mut Option<i64>,
+) {
+    let available = ui.available_size();
+    let gap = 10.0;
+    let right_width = (available.x * 0.29)
+        .clamp(320.0, 390.0)
+        .min((available.x - 400.0 - gap).max(280.0));
+    let left_width = (available.x - right_width - gap).max(380.0);
+    let height = available.y.max(360.0);
+
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(
+            egui::vec2(left_width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| draw_image_grid(ui, left_width, height, view),
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(right_width, height),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                let wall_height = (height * 0.34).max(148.0);
+                let stats_height = (height - wall_height - gap).max(200.0);
+                draw_result_wall(ui, egui::vec2(right_width, wall_height), dashboard);
+                draw_stats_panel(
+                    ui,
+                    egui::vec2(right_width, stats_height),
+                    dashboard,
+                    history,
+                    history_to_open,
+                );
+            },
+        );
+    });
+}
+
+fn draw_image_grid(ui: &mut egui::Ui, width: f32, height: f32, view: &DashboardImageView<'_>) {
+    let gap = 10.0;
+    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    let cell_width = ((width - gap) / 2.0).max(0.0);
+    let cell_height = ((height - gap) / 2.0).max(0.0);
+    let cell_size = egui::vec2(cell_width, cell_height);
+
+    ui.horizontal(|ui| {
+        draw_image_card(ui, cell_size, "原始图像", "当前输入原图", view, false);
+        draw_image_card(
+            ui,
+            cell_size,
+            "处理后的图像",
+            "RoI、宽度与判定叠加",
+            view,
+            true,
+        );
+    });
+    ui.horizontal(|ui| {
+        dashboard_card(ui, cell_size, |_ui| {});
+        draw_overall_path_card(ui, cell_size);
+    });
+}
+
+fn dashboard_card<R>(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let response =
+        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+            egui::Frame::default()
+                .fill(Color32::WHITE)
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
+                .corner_radius(8)
+                .inner_margin(10)
+                .show(ui, |ui| {
+                    ui.set_min_size(egui::vec2(
+                        (size.x - 20.0).max(0.0),
+                        (size.y - 20.0).max(0.0),
+                    ));
+                    ui.set_max_width((size.x - 20.0).max(0.0));
+                    add_contents(ui)
+                })
+                .inner
+        });
+    response.inner
+}
+
+fn draw_image_card(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    title: &str,
+    subtitle: &str,
+    view: &DashboardImageView<'_>,
+    processed: bool,
+) {
+    dashboard_card(ui, size, |ui| {
+        ui.label(egui::RichText::new(title).size(15.0).strong().color(TEXT));
+        ui.label(egui::RichText::new(subtitle).size(11.0).color(MUTED));
+        ui.add_space(4.0);
+
+        let footer_height = 18.0;
+        let image_height = (ui.available_height() - footer_height - 4.0).max(48.0);
+        let canvas_size = egui::vec2(ui.available_width().max(0.0), image_height);
+        let (rect, _) = ui.allocate_exact_size(canvas_size, egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 6.0, Color32::from_rgb(8, 12, 17));
+
+        let waiting_for_result = processed && view.result.is_none();
+        if waiting_for_result {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "等待检测结果",
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(148, 163, 184),
+            );
+        } else if let Some(texture_id) = view.texture_id {
+            if view.width > 0 && view.height > 0 {
+                let image_width = view.width as f32;
+                let image_height = view.height as f32;
+                let scale = (rect.width() / image_width)
+                    .min(rect.height() / image_height)
+                    .max(0.01);
+                let image_rect = egui::Rect::from_center_size(
+                    rect.center(),
+                    egui::vec2(image_width * scale, image_height * scale),
+                );
+                painter.image(
+                    texture_id,
+                    image_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                if processed {
+                    if let Some(result) = view.result {
+                        draw_overlay(&painter, image_rect, result, scale);
+                    }
+                }
+            }
+        } else {
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "请先输入图像目录并扫描",
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(148, 163, 184),
+            );
+        }
+
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(subtitle).size(10.0).color(MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(truncate_chars(&view.name, 34))
+                        .size(10.0)
+                        .color(MUTED),
+                );
+            });
+        });
+    });
+}
+
+fn draw_overall_path_card(ui: &mut egui::Ui, size: egui::Vec2) {
+    dashboard_card(ui, size, |ui| {
+        ui.label(
+            egui::RichText::new("总体胶路图")
+                .size(15.0)
+                .strong()
+                .color(TEXT),
+        );
+        ui.label(
+            egui::RichText::new("用于标示工件总体胶路与当前局部拍摄段")
+                .size(11.0)
+                .color(MUTED),
+        );
+        ui.add_space(4.0);
+        let canvas_size = egui::vec2(
+            ui.available_width().max(0.0),
+            ui.available_height().max(48.0),
+        );
+        let (rect, _) = ui.allocate_exact_size(canvas_size, egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 6.0, Color32::from_rgb(8, 12, 17));
+        painter.text(
+            rect.center() - egui::vec2(0.0, 9.0),
+            egui::Align2::CENTER_CENTER,
+            "等待总体胶路图数据源",
+            egui::FontId::proportional(13.0),
+            Color32::from_rgb(168, 179, 193),
+        );
+        painter.text(
+            rect.center() + egui::vec2(0.0, 12.0),
+            egui::Align2::CENTER_CENTER,
+            "当前前端没有总体图或局部段映射数据",
+            egui::FontId::proportional(10.0),
+            Color32::from_rgb(100, 116, 139),
+        );
+    });
+}
+
+fn draw_result_wall(ui: &mut egui::Ui, size: egui::Vec2, dashboard: &DashboardState) {
+    dashboard_card(ui, size, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("本轮检测结果")
+                    .size(15.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("累计 {} 次", dashboard.total_frames()))
+                        .size(12.0)
+                        .color(Color32::from_rgb(14, 116, 144)),
+                );
+            });
+        });
+        ui.label(
+            egui::RichText::new("绿色 OK · 红色 NG · 黄色未知 · 按行从左到右排列")
+                .size(11.0)
+                .color(MUTED),
+        );
+        ui.add_space(4.0);
+
+        if dashboard.markers().is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label(
+                    egui::RichText::new("尚未收到检测结果")
+                        .size(13.0)
+                        .color(Color32::from_rgb(119, 132, 147)),
+                );
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(ui.available_height())
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(7.0, 7.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for marker in dashboard.markers() {
+                            draw_result_marker(ui, marker.verdict);
+                        }
+                    });
+                });
+        }
+    });
+}
+
+fn draw_result_marker(ui: &mut egui::Ui, verdict: DashboardVerdict) {
+    let color = match verdict {
+        DashboardVerdict::Ok => Color32::from_rgb(39, 185, 130),
+        DashboardVerdict::Ng => Color32::from_rgb(239, 68, 89),
+        DashboardVerdict::Unknown => Color32::from_rgb(244, 183, 66),
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(58.0, 30.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 5.0, color);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        verdict.display_text(),
+        egui::FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+}
+
+fn draw_stats_panel(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    dashboard: &DashboardState,
+    history: &[glue_store::Record],
+    history_to_open: &mut Option<i64>,
+) {
+    dashboard_card(ui, size, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("检测统计")
+                    .size(15.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("累计缺陷/异常 {}", dashboard.issue_total()))
+                        .size(11.0)
+                        .color(Color32::from_rgb(190, 44, 63)),
+                );
+            });
+        });
+        ui.label(
+            egui::RichText::new("单帧成功率 · 自本次上位机启动起累计")
+                .size(11.0)
+                .color(MUTED),
+        );
+        ui.add_space(4.0);
+
+        egui::Frame::default()
+            .fill(Color32::from_rgb(14, 20, 28))
+            .corner_radius(6)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.columns(4, |columns| {
+                    draw_stat_column(
+                        &mut columns[0],
+                        "成功率",
+                        &dashboard.success_rate_text(),
+                        Color32::from_rgb(117, 221, 247),
+                    );
+                    draw_stat_column(
+                        &mut columns[1],
+                        "OK",
+                        &dashboard.ok_frames().to_string(),
+                        Color32::from_rgb(85, 214, 165),
+                    );
+                    draw_stat_column(
+                        &mut columns[2],
+                        "NG",
+                        &dashboard.ng_frames().to_string(),
+                        Color32::from_rgb(255, 119, 134),
+                    );
+                    draw_stat_column(
+                        &mut columns[3],
+                        "未知",
+                        &dashboard.unknown_frames().to_string(),
+                        Color32::from_rgb(244, 183, 66),
+                    );
+                });
+            });
+        ui.add_space(6.0);
+
+        egui::Frame::default()
+            .fill(Color32::from_rgb(248, 250, 252))
+            .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)))
+            .corner_radius(6)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("缺陷/异常类型统计")
+                        .size(12.0)
+                        .strong()
+                        .color(Color32::from_rgb(51, 65, 85)),
+                );
+                let issues = dashboard.issue_counts();
+                if issues.is_empty() {
+                    ui.label(egui::RichText::new("暂无缺陷记录").size(11.0).color(MUTED));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        for issue in issues {
+                            egui::Frame::default()
+                                .fill(Color32::from_rgb(65, 27, 34))
+                                .corner_radius(10)
+                                .inner_margin(egui::Margin::symmetric(8, 3))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} ×{}",
+                                            issue.label, issue.count
+                                        ))
+                                        .size(11.0)
+                                        .color(Color32::from_rgb(255, 205, 214)),
+                                    );
+                                });
+                        }
+                    });
+                }
+            });
+        ui.add_space(6.0);
+
+        egui::Frame::default()
+            .fill(Color32::from_rgb(241, 245, 249))
+            .corner_radius(6)
+            .inner_margin(8)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("当前缺陷").size(11.0).color(MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(truncate_chars(dashboard.current_issue(), 38))
+                                .size(11.0)
+                                .strong()
+                                .color(Color32::from_rgb(190, 44, 63)),
+                        );
+                    });
+                });
+            });
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("历史缺陷列表")
+                .size(13.0)
+                .strong()
+                .color(TEXT),
+        );
+        ui.label(
+            egui::RichText::new("点击记录转到历史页查看")
+                .size(10.0)
+                .color(MUTED),
+        );
+
+        let defect_records: Vec<&glue_store::Record> = history
+            .iter()
+            .filter(|record| record.verdict != "OK")
+            .collect();
+        if defect_records.is_empty() {
+            ui.label(egui::RichText::new("暂无历史缺陷").size(11.0).color(MUTED));
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height(ui.available_height().max(60.0))
+            .show(ui, |ui| {
+                for record in defect_records.into_iter().take(100) {
+                    let time = record.ts.get(11..).unwrap_or(&record.ts);
+                    let label = format!(
+                        "{}  {}  {}",
+                        time,
+                        record.verdict,
+                        truncate_chars(&record.file, 20)
+                    );
+                    if ui.selectable_label(false, label).clicked() {
+                        *history_to_open = Some(record.id);
+                    }
+                }
+            });
+    });
+}
+
+fn draw_stat_column(ui: &mut egui::Ui, title: &str, value: &str, color: Color32) {
+    ui.label(
+        egui::RichText::new(title)
+            .size(10.0)
+            .color(Color32::from_rgb(148, 163, 184)),
+    );
+    ui.label(egui::RichText::new(value).size(18.0).strong().color(color));
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut shortened: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    shortened.push('…');
+    shortened
 }
 
 fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
@@ -1052,15 +1444,19 @@ fn draw_overlay(painter: &egui::Painter, rect: egui::Rect, result: &FrameResult,
         painter.rect_stroke(
             r,
             0.0,
-            egui::Stroke::new(2.0, Color32::from_rgb(52, 211, 153)),
+            egui::Stroke::new(2.0_f32, Color32::from_rgb(52, 211, 153)),
             egui::StrokeKind::Inside,
         );
     }
     if let Some(m) = &result.measure {
+        let width_text = m
+            .width_mm
+            .map(|width| format!("宽 {width:.2} mm"))
+            .unwrap_or_else(|| format!("宽 {:.1} px", m.width_px));
         painter.text(
             egui::pos2(rect.left() + 10.0, rect.top() + 10.0),
             egui::Align2::LEFT_TOP,
-            format!("宽 {:.2} mm", m.width_mm.unwrap_or(0.0)),
+            width_text,
             egui::FontId::proportional(18.0),
             Color32::from_rgb(253, 224, 71),
         );

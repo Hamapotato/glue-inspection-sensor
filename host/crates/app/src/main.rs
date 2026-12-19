@@ -1,4 +1,5 @@
 mod camera;
+mod dashboard;
 mod state;
 mod ui;
 
@@ -19,7 +20,8 @@ fn main() -> eframe::Result {
             }
         }
         st.scan();
-        let n = st.detect_all();
+        let results = st.detect_all();
+        let n = results.len();
         println!("无头模式：检测 {n} 张");
         for r in st.history.iter().take(10) {
             println!(
@@ -40,8 +42,8 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1400.0, 900.0])
-            .with_min_inner_size([1100.0, 700.0]),
+            .with_inner_size([1640.0, 980.0])
+            .with_min_inner_size([1180.0, 720.0]),
         ..Default::default()
     };
     eframe::run_native(
