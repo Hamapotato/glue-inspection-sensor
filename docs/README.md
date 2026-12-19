@@ -38,7 +38,17 @@
 | 文档 | 内容 |
 |---|---|
 | [Git 操作规范](project/git-workflow.md) | 分支模型、提交规范、同步/变基/推送与清理流程 |
+| [老师指导意见落地工作规划](project/teacher-guidance-work-plan.md) | 前端、相机触发与工件轮次、胶路工作流、硬件采购和中文论文的任务拆解 |
+| [VM 4.4 百分比选段胶路工作流](project/vm44-percent-route-inspection-workflow.md) | 按拍摄位置选择总体胶路局部段、位姿修正、边缘对量测和工件汇总的模块级方案 |
 | [论文算法 vs 产品算法对照](project/thesis-vs-product-algorithm.md) | 两份材料的算法拆解、逐项对比、选型建议与证据引用 |
+
+## 硬件
+
+| 文档 | 内容 |
+|---|---|
+| [海康相机、镜头与触发核对](hardware/hikrobot-camera-lens-and-trigger-notes.md) | 当前相机/镜头参数、MVS/SDK 读取结果、启停和软件触发实测、Line2/Line5 边界 |
+| [工控机—海康相机触发与接线对接](hardware/industrial-pc-camera-trigger-interface.md) | 可发给工控机侧的 4-pin 线序、PNP/NPN 接法、触发参数、启停边界和验收表 |
+| [海康 USB 相机对比](hardware/hikrobot-usb-camera-comparison.pdf) | 候选 USB 相机的参数比较资料 |
 
 ## 归档
 
