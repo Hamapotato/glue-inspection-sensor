@@ -14,6 +14,11 @@
 - synthetic_dataset : VisionTrain 胶条/背景合成训练数据
 - m06_validation_dataset: M06 固定轨迹配对验证数据
 - visiontrain_export: VisionTrain 标注导出
+- route_dataset : 总体标准胶路与局部拍摄合成数据
+- route_model   : 理论胶路、卡尺和二维刚体变换
+- edge_pair     : 理论卡尺边缘对、受限位姿和缺陷判定
+- route_pipeline: 自研总体胶路单帧检测流水线
+- route_visualize: 自研总体胶路结果可视化
 
 旧论文并列算法位于 ``archive/legacy-paper-algorithm/``，不参与主线。
 """

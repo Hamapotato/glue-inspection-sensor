@@ -151,6 +151,68 @@ m06_validation:
 宽度缩放和弯曲幅值。完整参数见 `configs/default.yaml`。这些参数只用于
 生成合成验证数据，不是产线业务阈值。
 
+### 5.2 总体胶路局部数据集配置
+
+`route_local_dataset` 控制总体胶路、局部拍摄和缺陷生成：
+
+```yaml
+route_local_dataset:
+  version: glue-route-local-v1
+  seed: 20261219
+  route_id: route-a
+  image_size: [1080, 1440]
+  global_image_size: [1800, 3600]
+  counts:
+    normal: 6
+    break: 6
+    wide: 6
+    narrow: 6
+    bend: 6
+  route: {}
+  camera: {}
+  scene: {}
+  glue_appearance: {}
+  camera_rendering: {}
+  defects: {}
+  preview: {}
+```
+
+完整参数以 `configs/default.yaml` 为准。输出始终标记
+`source=synthetic`、`acceptance_eligible=false` 和
+`model_validation_status=not_run`。
+
+### 5.3 自研理论轨迹卡尺配置
+
+`route_inspection` 控制理论卡尺、受限位姿和缺陷判定：
+
+```yaml
+route_inspection:
+  geometry:
+    mask_foreground_threshold: 0.5
+    step_px: 12.0
+    image_edge_margin_px: 18.0
+    caliper_length_factor: 3.2
+    coarse_length_factor: 4.5
+    ray_step_px: 0.5
+    min_pair_ratio: 0.28
+    max_pair_ratio: 2.20
+  pose:
+    enabled: true
+    max_translation_px: 90.0
+    max_rotation_deg: 4.0
+    robust_cutoff_px: 12.0
+    inlier_threshold_px: 12.0
+    min_pair_distance_px: 36.0
+    min_inlier_ratio: 0.55
+    min_samples: 12
+    iterations: 8
+    max_pair_hypotheses: 256
+  measure: {}
+  decide: {}
+```
+
+这些值均为合成开发初值，不能直接当作真实工艺阈值。
+
 ## 6. 降级规则
 
 | 缺失 | 行为 |
@@ -221,3 +283,57 @@ Mono8/RGB24 内存解码、双图显示和 NG-only 原子保存。从正式方�
 
 完整启动参数、清理范围和验证边界见
 [VM 结果查看器](../../deployment/vm-viewer/README.md)。
+
+## 8. 自研总体胶路边缘对接口
+
+### 8.1 标准胶路
+
+```python
+route = RouteTemplate.from_json("route.json")
+```
+
+`RouteTemplate` 保存弧长 `s`、工件坐标中心、切线、法向和标准宽度。
+卡尺由标准胶路和名义图像变换生成，不从当前帧胶条骨架生成。
+
+### 8.2 单帧检测
+
+```python
+inspector = RouteInspector(
+    route=route,
+    cfg=config,
+    segmenter=model_segmenter,
+)
+frame = inspector.run(
+    image=image,
+    nominal_transform=nominal_transform,
+)
+result = frame.as_dict()["inspection"]
+```
+
+`nominal_transform` 是理论胶路所在工件坐标到当前图像坐标的 2x3 名义变换。
+当前实现由输入提供；从 `s_gun`、相机—胶枪标定和机器人轨迹自动计算该变换
+仍属于 R-05。
+
+### 8.3 单帧输出
+
+`RouteInspectionResult` 至少包含：
+
+- `status`、`verdict_code` 和 `message`；
+- 受限刚体位姿、角度、平移、内点率和残差；
+- 每个理论卡尺的中心、法向、理想宽度和长度；
+- 每个卡尺的左右边缘、中点、局部宽度、宽度比、位置偏移和状态；
+- 连续缺陷区间及对应 `s_start/s_end`；
+- 逐卡尺统计；
+- `local_shape_residual_px`；
+- 明确为空的 `absolute_route_deviation_px`，直到存在独立位姿基准。
+
+当前状态码：
+
+```text
+OK
+NG
+INVALID_LOCATION
+INVALID_MEASUREMENT
+```
+
+定位失败、空掩膜或有效边缘对比例不足时不得判 OK。

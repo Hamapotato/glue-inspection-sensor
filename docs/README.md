@@ -24,6 +24,7 @@
 | [VisionMaster 内存图像帧传输](algo/visionmaster-memory-frame.md) | C# 脚本将双图、判定和缺陷信息通过 TCP 二进制帧发送，避免逐帧落盘 |
 | [M06 同轨迹验证数据集](algo/m06-matched-validation-dataset.md) | 固定标准胶路的正常、断胶、宽窄和弯曲配对数据 |
 | [总体胶路与自研边缘对检测方案](algo/route-edge-pair-inspection-plan.md) | 脱离 VM 的理论胶路、百分比选段、动态卡尺、边缘对模型和局部拍摄数据方案 |
+| [自研总体胶路边缘对检测实现与使用](algo/route-edge-pair-inspection.md) | 已实现的数据生成、理论卡尺、边缘对、受限位姿、合成评测和当前边界 |
 | [旋转扫描矩形量测](algo/scanline-measurement.md) | 沿胶条方向生成扫描窗、左右边缘点、中心曲线、断胶/宽度/弯曲判定 |
 
 ## 部署
