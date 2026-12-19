@@ -38,8 +38,16 @@ public partial class App : Application
         window.Width = 1640;
         window.Height = 980;
         window.Show();
-        if (options.PreviewVerdict is { } verdict)
-            _viewModel.ApplyResult(verdict);
+        if (options.PreviewVerdict is { } verdicts)
+        {
+            foreach (var verdict in verdicts.Split(
+                         ',',
+                         StringSplitOptions.RemoveEmptyEntries
+                         | StringSplitOptions.TrimEntries))
+            {
+                _viewModel.ApplyResult(verdict);
+            }
+        }
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         await Task.Delay(options.ScreenshotDelayMs);
         SaveScreenshot(window, options.ScreenshotPath);

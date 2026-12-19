@@ -7,6 +7,8 @@ namespace GlueInspect.VmViewer.Models;
 /// </summary>
 public static class DefectTypeCatalog
 {
+    public static bool IsKnown(int code) => code is >= 1 and <= 5;
+
     public static string DisplayName(int code) => code switch
     {
         1 => "边缘对宽度缺陷",

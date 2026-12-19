@@ -16,6 +16,7 @@ try
 {
     TestViewportSynchronization();
     TestDefectTypePresentation();
+    TestInspectionStatistics();
     await TestMemoryFrameReceiverAsync();
     await TestMemoryFramePersistenceAsync(testRoot);
     await TestTcpReceiverAsync();
@@ -88,6 +89,51 @@ static void TestDefectTypePresentation()
     Assert(
         DefectTypeCatalog.Format([]) == "无",
         "无缺陷类型显示错误");
+}
+
+static void TestInspectionStatistics()
+{
+    var statistics = new InspectionStatistics();
+    statistics.Record("OK", [], 0);
+    Assert(
+        statistics.TotalFrames == 1
+        && statistics.OkFrames == 1
+        && statistics.SuccessRate == 1
+        && statistics.DefectCounts.Count == 0,
+        "首个 OK 结果统计错误");
+
+    statistics.Record("NG", [4, 5], 2);
+    Assert(
+        statistics.TotalFrames == 2
+        && statistics.NgFrames == 1
+        && statistics.SuccessRate == 0.5
+        && statistics.TotalFlaws == 2,
+        "OK/NG 或成功率统计错误");
+    Assert(
+        statistics.DefectCounts.Any(item => item.TypeCode == 4 && item.Count == 1)
+        && statistics.DefectCounts.Any(item => item.TypeCode == 5 && item.Count == 1),
+        "NG 缺陷类型未计入统计");
+
+    statistics.Record("NG", [4, 4], 3);
+    statistics.Record("UNKNOWN", [], 1);
+    var defectCounts = statistics.DefectCounts;
+    Assert(
+        statistics.TotalFrames == 4
+        && statistics.UnknownFrames == 1
+        && Math.Abs(statistics.SuccessRate - 0.25) < double.Epsilon,
+        "UNKNOWN 未计入成功率分母");
+    Assert(
+        statistics.TotalFlaws == 6
+        && defectCounts[0] == new DefectTypeCount(4, 3)
+        && defectCounts.Any(item => item.TypeCode == 0 && item.Count == 2)
+        && defectCounts.Any(item => item.TypeCode == 5 && item.Count == 1),
+        "缺陷类型累计或未提供类型统计错误");
+    Assert(
+        defectCounts.All(item => item.DisplayName.Length > 0)
+        && new ResultMarker("OK").DisplayText == "OK"
+        && new ResultMarker("NG").DisplayText == "NG"
+        && new ResultMarker("UNKNOWN").DisplayText == "未知",
+        "结果墙或缺陷类型显示文字错误");
 }
 
 static async Task TestMemoryFrameReceiverAsync()

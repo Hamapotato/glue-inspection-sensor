@@ -20,6 +20,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private readonly MemoryFrameReceiver _receiver = new();
     private readonly HistoryStore _historyStore;
     private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private readonly InspectionStatistics _statistics = new();
     private BitmapSource? _originalImage;
     private BitmapSource? _caliperImage;
     private BitmapSource? _lastLiveOriginalImage;
@@ -73,6 +74,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<HistoryRecord> HistoryRecords { get; } = [];
+    public ObservableCollection<ResultMarker> ResultMarkers { get; } = [];
+    public ObservableCollection<DefectTypeCount> DefectStatistics { get; } = [];
 
     public RelayCommand OpenHistoryFolderCommand { get; }
     public RelayCommand RefreshHistoryCommand { get; }
@@ -123,6 +126,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _defectSummaryText, value);
     }
 
+    public string LiveDefectSummaryText => _lastLiveDefectSummaryText;
+
     public Brush VerdictBrush
     {
         get => _verdictBrush;
@@ -158,6 +163,29 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         get => _historyCount;
         private set => SetProperty(ref _historyCount, value);
     }
+
+    public string ResultWallCountText =>
+        $"累计 {_statistics.TotalFrames} 次";
+
+    public bool HasResults => ResultMarkers.Count > 0;
+
+    public bool HasDefects => DefectStatistics.Count > 0;
+
+    public string SuccessRateText => _statistics.TotalFrames == 0
+        ? "—"
+        : (_statistics.SuccessRate * 100).ToString(
+            "0.0",
+            CultureInfo.InvariantCulture) + "%";
+
+    public long TotalFrames => _statistics.TotalFrames;
+
+    public long OkCount => _statistics.OkFrames;
+
+    public long NgCount => _statistics.NgFrames;
+
+    public long UnknownCount => _statistics.UnknownFrames;
+
+    public long TotalFlawCount => _statistics.TotalFlaws;
 
     public string Status
     {
@@ -201,6 +229,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             _lastLiveVerdictSubText,
             _lastLiveDefectSummaryText,
             _lastLiveVerdictBrush);
+        RecordDashboardResult(_lastLiveVerdict, [], 0);
+        RaisePropertyChanged(nameof(LiveDefectSummaryText));
     }
 
     private Task ProcessFrameOnUiThreadAsync(MemoryFrame frame)
@@ -241,6 +271,11 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             _lastLiveVerdictBrush = brush;
 
             FrameCount++;
+            RecordDashboardResult(
+                frame.Verdict,
+                frame.DefectTypes,
+                frame.FlawCount);
+            RaisePropertyChanged(nameof(LiveDefectSummaryText));
             LastUpdate = localTime.ToString(
                 "yyyy-MM-dd HH:mm:ss",
                 CultureInfo.CurrentCulture);
@@ -407,6 +442,29 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         VerdictSubText = subText;
         DefectSummaryText = defectSummaryText;
         VerdictBrush = brush;
+    }
+
+    private void RecordDashboardResult(
+        string verdict,
+        IReadOnlyList<int> defectTypes,
+        int flawCount)
+    {
+        _statistics.Record(verdict, defectTypes, flawCount);
+        ResultMarkers.Add(new ResultMarker(verdict));
+
+        DefectStatistics.Clear();
+        foreach (var statistic in _statistics.DefectCounts)
+            DefectStatistics.Add(statistic);
+
+        RaisePropertyChanged(nameof(ResultWallCountText));
+        RaisePropertyChanged(nameof(HasResults));
+        RaisePropertyChanged(nameof(HasDefects));
+        RaisePropertyChanged(nameof(SuccessRateText));
+        RaisePropertyChanged(nameof(TotalFrames));
+        RaisePropertyChanged(nameof(OkCount));
+        RaisePropertyChanged(nameof(NgCount));
+        RaisePropertyChanged(nameof(UnknownCount));
+        RaisePropertyChanged(nameof(TotalFlawCount));
     }
 
     private static SolidColorBrush VerdictBrushFor(string verdict) =>
