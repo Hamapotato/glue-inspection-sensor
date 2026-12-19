@@ -102,7 +102,6 @@ def main() -> int:
         predicted_code = output.inspection.verdict_code
         correct = predicted_code == expected_code
         overlay = draw_route_inspection(
-            image,
             output.mask,
             output.inspection,
         )

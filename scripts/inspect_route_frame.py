@@ -129,7 +129,6 @@ def main() -> int:
         np.asarray(label["nominal_camera_transform"], dtype=np.float64),
     )
     overlay = draw_route_inspection(
-        image,
         output.mask,
         output.inspection,
     )

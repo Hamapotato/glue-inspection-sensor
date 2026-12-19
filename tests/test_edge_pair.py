@@ -219,11 +219,21 @@ class TestRouteEdgePairInspection(unittest.TestCase):
                 "dataset_truth_mask",
             )
             overlay = draw_route_inspection(
-                image,
                 output.mask,
                 output.inspection,
             )
             self.assertEqual(overlay.shape, (image.shape[0], image.shape[1], 3))
+            foreground = output.mask > 0
+            white_foreground = np.all(overlay[foreground] == 255, axis=1)
+            black_background = np.all(overlay[~foreground] == 0, axis=1)
+            self.assertGreater(
+                np.count_nonzero(white_foreground),
+                0.50 * np.count_nonzero(foreground),
+            )
+            self.assertGreater(
+                np.count_nonzero(black_background),
+                0.85 * np.count_nonzero(~foreground),
+            )
             reference = cv2.imread(
                 str(root / "global" / "route_reference.png"),
                 cv2.IMREAD_GRAYSCALE,

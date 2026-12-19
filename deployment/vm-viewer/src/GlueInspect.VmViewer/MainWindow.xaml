@@ -448,7 +448,7 @@
                         <DockPanel Margin="14,0,10,0" LastChildFill="False">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="检测叠加图" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="理论卡尺、边缘对与缺陷证据"
+                                <TextBlock Text="处理后二值掩膜、理论卡尺与缺陷证据"
                                            Style="{StaticResource Hint}"
                                            FontSize="11" Margin="0,1,0,0" />
                             </StackPanel>

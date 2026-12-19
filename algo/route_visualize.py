@@ -10,23 +10,16 @@ from .route_model import RouteTemplate
 
 
 def draw_route_inspection(
-    image: np.ndarray,
     mask: np.ndarray,
     result: RouteInspectionResult,
 ) -> np.ndarray:
-    """绘制掩膜、理论卡尺、左右边缘、中心点、有效状态和缺陷分区。"""
+    """以实际送入检测器的后处理二值图为底绘制卡尺和量测证据。"""
 
-    canvas = (
-        cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-        if image.ndim == 2
-        else image.copy()
-    )
-    binary = np.asarray(mask) > 0
-    overlay = canvas.copy()
-    overlay[binary] = (
-        0.45 * overlay[binary] + 0.55 * np.array([0, 220, 0])
-    ).astype(np.uint8)
-    canvas = overlay
+    mask_array = np.asarray(mask)
+    if mask_array.ndim != 2:
+        raise ValueError("检测叠加图只接受二维后处理分割掩膜")
+    binary_image = np.where(mask_array > 0, 255, 0).astype(np.uint8)
+    canvas = cv2.cvtColor(binary_image, cv2.COLOR_GRAY2BGR)
 
     abnormal_indices = {
         index
@@ -91,6 +84,7 @@ def draw_route_inspection(
     statistics = result.statistics
     lines = [
         f"{result.status} / {result.verdict_code}",
+        "base=processed binary mask (input to detector)",
         (
             f"valid={statistics.get('valid_count', 0)}/"
             f"{statistics.get('sample_count', 0)}  "
