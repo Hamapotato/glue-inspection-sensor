@@ -103,6 +103,19 @@ cd /opt/glue
 
 > 注意：默认相机演示权重仍是**合成数据**训练的；BF2-F491 RPN 已在离线真实标注上完成验证（Top-1 IoU `0.8625`），TL3588-EVM 海康相机链路也已完成实时预览与按需单帧 RKNN 联调，但现场相机图像分布与真实宽度仍需复测，不能把离线数据集结果直接当成现场精度。
 
+两类模型、全部 `.pt`/`.onnx`/`.rknn` 产物路径和当前配置对应关系见
+[模型产物与配置对应表](../../docs/project/model-artifact-inventory.md)。
+
+需要在相机检测中启用 `feat/route-edge-pair-inspection` 的总体胶路理论卡尺
+和边缘对算法时，按 [总体胶路边缘对检测（Rust）](../../docs/algo/route-edge-pair-rust-integration.md)
+配置 `route_inspection.route_path`、`roi` 与 `nominal_transform`；启用 ROI
+门控后只在 RPN ROI 内生成卡尺和搜索边缘，未配置 ROI 或标准胶路时会显式返回
+`INVALID_LOCATION`，不会用当前帧骨架代替标准路线。
+
+当前真实相机配置 `bf2-f491-rknn-camera.yaml` **未启用 `route_inspection`**，
+因此真实图片只显示 RPN RoI，不显示标准路线卡尺；ROI 卡尺算法目前只作为可配置
+能力保留，待真实标准路线和分割方案确定后再启用。
+
 ## 4.2 获取演示权重（ONNX，不入库）
 
 模型权重与 `outputs/` 全部在 `.gitignore` 里，**clone 仓库后不会有**，需要从构建机传输：

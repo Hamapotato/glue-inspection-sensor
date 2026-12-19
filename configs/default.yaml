@@ -73,6 +73,50 @@ decide:
   broken_min_rois: 2         # 论文 5.3.3：RoI 数量 > 1 判为断胶
   reflection_override: true  # 命中反光时不直接判缺陷，改为提示调参
 
+# 总体胶路理论卡尺 + 边缘对检测（feat/route-edge-pair-inspection，Rust 接入）
+route_inspection:
+  enabled: false
+  route_path: null           # 标准胶路 route.json；不得由当前帧骨架反推
+  mask_dir: null             # 可选：与图片同 ID 的配套二值掩膜目录
+  nominal_transform: null    # route 坐标 -> 图像坐标的 2x3 矩阵；null 表示单位矩阵
+  roi:
+    enabled: false
+    margin_px: 0.0
+    route_space: image       # image | roi_local
+  geometry:
+    mask_foreground_threshold: 0.5
+    step_px: 12.0
+    image_edge_margin_px: 18.0
+    caliper_length_factor: 3.2
+    coarse_length_factor: 4.5
+    ray_step_px: 0.5
+    min_pair_ratio: 0.28
+    max_pair_ratio: 2.20
+  pose:
+    enabled: true
+    max_translation_px: 90.0
+    max_rotation_deg: 4.0
+    robust_cutoff_px: 12.0
+    inlier_threshold_px: 12.0
+    min_pair_distance_px: 36.0
+    min_inlier_ratio: 0.55
+    min_samples: 12
+    iterations: 8
+    max_pair_hypotheses: 256
+  measure:
+    continuity_weight: 0.20
+    midpoint_cost_weight: 0.40
+    width_cost_weight: 0.25
+    strength_cost_weight: 0.15
+  decide:
+    width_low_ratio: 0.75
+    width_high_ratio: 1.25
+    position_alarm_width_factor: 0.55
+    step_alarm_width_factor: 1.20
+    min_defect_samples: 5
+    min_step_transitions: 1
+    min_valid_ratio: 0.45
+
 runtime:
   device: cpu
   half: false

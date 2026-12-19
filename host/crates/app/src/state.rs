@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use glue_core::{Config, FrameResult};
 use glue_pipeline::Inspector;
 use glue_store::{Record, Stats, Store};
-use glue_vision::GrayImage;
+use glue_vision::{BinaryMask, GrayImage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -155,7 +155,11 @@ impl AppState {
             return;
         };
         let insp = self.inspector();
-        let r = insp.inspect(img);
+        let route_mask = self
+            .files
+            .get(self.current)
+            .and_then(|path| load_route_mask(&self.cfg, path));
+        let r = insp.inspect_with_mask(img, route_mask.as_ref());
         let file = self
             .files
             .get(self.current)
@@ -187,7 +191,8 @@ impl AppState {
             let Ok(img) = GrayImage::from_file(path) else {
                 continue;
             };
-            let r = insp.inspect(&img);
+            let route_mask = load_route_mask(&self.cfg, path);
+            let r = insp.inspect_with_mask(&img, route_mask.as_ref());
             let file = path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -262,6 +267,21 @@ impl AppState {
         self.refresh_stats();
         self.status = "历史记录已清空".into();
     }
+}
+
+fn load_route_mask(cfg: &Config, image_path: &Path) -> Option<BinaryMask> {
+    if !cfg.route_inspection.enabled {
+        return None;
+    }
+    let mask_dir = cfg.route_inspection.mask_dir.as_deref()?;
+    let stem = image_path.file_stem()?;
+    let mask_path = Path::new(mask_dir).join(stem).with_extension("png");
+    let mask = GrayImage::from_file(mask_path).ok()?;
+    Some(BinaryMask {
+        w: mask.w,
+        h: mask.h,
+        data: mask.data.into_iter().map(|value| value > 127).collect(),
+    })
 }
 
 #[cfg(test)]

@@ -229,6 +229,9 @@ INT8 实测：最差 reg 误差 `0.65907`，未通过。
 GUI 已验证实时预览与按需单帧 RKNN 检测：预览阶段不执行推理，按「检测当前」或空格后
 对下一帧推理一次，并显示 ROI、像素宽度、判定与耗时。
 
+当前真实相机配置未启用标准胶路 `route_inspection`，因此真实图片只输出 RPN RoI
+和旧量测/判定结果，不输出理论卡尺；BF2-F491 RPN 本身也不输出像素级掩膜。
+
 1. 相机接评估板 `CON14 USB3.1 HOST`，不要接 `CON12 USB3.1 OTG`；
 2. 启动脚本使用 `/opt/glue/configs/experiments/bf2-f491-rknn-camera.yaml`；
 3. 先运行 `python3 scripts/camera_mvs.py --device 0 --fps 10 --exposure-us 90000 --gain-db 0 --stats` 验证采图；

@@ -211,7 +211,7 @@
 | crate | 职责 | 对外接口（要点） | 依赖 | 测试 |
 | --- | --- | --- | --- | --- |
 | `glue-core` | 类型、配置、配方、判定规则 | `Config::load`、`decide()`、`FrameResult` | serde | 判定分支、配置解析 |
-| `glue-vision` | 图像算法（Otsu/形态学/连通域/骨架/宽度/标定映射） | `GrayImage`、`measure_roi()`、`locate()` | core | 合成图已知宽度 |
+| `glue-vision` | 图像算法（Otsu/形态学/连通域/骨架/宽度/标定映射/ROI 内总体胶路边缘对） | `GrayImage`、`measure_roi()`、`locate()`、`inspect_route_mask_in_roi()` | core | 合成图已知宽度、ROI 门控卡尺/边缘对场景测试 |
 | `glue-infer` | ONNX/tract、AidLite、RKNN 推理适配 | `run`、RPN/YOLO 解码与 NMS；ONNX 与 onnxruntime 对拍 <1e-6 | core, tract-onnx | 数值对拍和探测器单测通过；已按配置接入 pipeline |
 | `glue-camera` | 相机抽象：command 后端（GLUE 帧协议，MVS 由脚本接入） | `FrameSource` trait、`CameraCfg` | core | 帧协议单测；单路 MVS 已在 TL3588-EVM 完成预览与按需检测联调 |
 | `glue-pipeline` | 编排、并行、计时、降级 | `Inspector::inspect()`、`inspect_batch()` | vision, infer, core | 端到端合成图 |
@@ -440,7 +440,7 @@ RPN 接入点：`glue-infer` 输出特征图（cls/reg），Rust 侧做解码 + 
 | 页面 | 内容 |
 | --- | --- |
 | 检测 | 文件目录扫描、单张/批量检测；生产工作台显示原图、处理图、总体胶路等待槽位、结果墙、单帧成功率、缺陷统计和历史缺陷列表 |
-| 相机 | 通过配置中的 `camera.command` 启停单路采集并显示实时预览；点击「检测当前」或按空格后执行一次识别，冻结该帧并显示 ROI、判定、宽度、耗时和 RoI 数 |
+| 相机 | 通过配置中的 `camera.command` 启停单路采集并显示实时预览；点击「检测当前」或按空格后执行一次识别并显示 ROI、判定、宽度与耗时；配置启用 `route_inspection` 时再显示 ROI 内理论卡尺/边缘对 |
 | 配方 | 标准宽度、预警/报警线、`mm/px`，保存/加载配方 JSON、重新加载配置 |
 | 历史 | SQLite 记录表、刷新、清空、选择记录查看文件/判定/宽度/耗时 |
 | 统计 | 总检测、合格率、耗时 p50/p95、判定分布和宽度分布 |

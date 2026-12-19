@@ -20,10 +20,14 @@ impl DashboardVerdict {
             | VerdictCode::TooWide
             | VerdictCode::WarnNarrow
             | VerdictCode::WarnWide
-            | VerdictCode::Broken => Self::Ng,
-            VerdictCode::NoQuality | VerdictCode::NoRoi | VerdictCode::ReflectionSuspect => {
-                Self::Unknown
-            }
+            | VerdictCode::Broken
+            | VerdictCode::Bent
+            | VerdictCode::Step => Self::Ng,
+            VerdictCode::NoQuality
+            | VerdictCode::NoRoi
+            | VerdictCode::ReflectionSuspect
+            | VerdictCode::InvalidLocation
+            | VerdictCode::InvalidMeasurement => Self::Unknown,
         }
     }
 
@@ -148,6 +152,10 @@ fn issue_label(code: VerdictCode) -> Option<&'static str> {
         VerdictCode::WarnNarrow => Some("预警过窄"),
         VerdictCode::WarnWide => Some("预警过宽"),
         VerdictCode::ReflectionSuspect => Some("反光可疑"),
+        VerdictCode::Bent => Some("局部弯曲"),
+        VerdictCode::Step => Some("阶梯跳变"),
+        VerdictCode::InvalidLocation => Some("定位/位姿无效"),
+        VerdictCode::InvalidMeasurement => Some("边缘对量测无效"),
     }
 }
 
@@ -167,6 +175,7 @@ mod tests {
             },
             timings: Timings::default(),
             notes: Vec::new(),
+            route: None,
         }
     }
 

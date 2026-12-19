@@ -103,6 +103,19 @@ measure:    {bfs_connectivity, min_area_px, skeleton:{method},
 locate:     {enabled, type, weights, input_size, max_rois, score_thr, nms:{type,thr}, anchors:{k,iters}}
 reflect:    {enabled, type, weights, score_thr, nms_thr, max_det, input_size, high_value, min_area_px}
 decide:     {broken_min_rois, reflection_override}
+route_inspection: {enabled, route_path, mask_dir, nominal_transform,
+                   roi:{enabled, margin_px, route_space},
+                   geometry:{mask_foreground_threshold, step_px, image_edge_margin_px,
+                             caliper_length_factor, coarse_length_factor, ray_step_px,
+                             min_pair_ratio, max_pair_ratio},
+                   pose:{enabled, max_translation_px, max_rotation_deg,
+                         robust_cutoff_px, inlier_threshold_px, min_pair_distance_px,
+                         min_inlier_ratio, min_samples, iterations, max_pair_hypotheses},
+                   measure:{continuity_weight, midpoint_cost_weight,
+                            width_cost_weight, strength_cost_weight},
+                   decide:{width_low_ratio, width_high_ratio,
+                           position_alarm_width_factor, step_alarm_width_factor,
+                           min_defect_samples, min_step_transitions, min_valid_ratio}}
 runtime:    {device, half}
 ```
 
@@ -112,7 +125,8 @@ runtime:    {device, half}
 
 ## 6. 结果输出
 
-`FrameResult.as_dict()` 即对外 JSON，字段稳定，可直接入库/上报：
+`FrameResult.as_dict()` 即对外 JSON，字段稳定，可直接入库/上报；启用总体胶路
+检测时额外包含 `route` 对象（位姿、卡尺、边缘对、缺陷和统计），否则为 `null`：
 
 ```json
 {

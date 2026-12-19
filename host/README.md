@@ -16,6 +16,7 @@
 | 文件回放检测 | 单张、上一张/下一张、目录批量检测 |
 | 生产工作台 | 原图、处理图、总体胶路等待槽位、OK/NG/未知结果墙、单帧成功率、缺陷统计和历史缺陷列表 |
 | 相机页 | 通过 `camera.command` 接入单路 MVS 脚本，支持启动/停止、实时预览，以及按「检测当前」或空格执行一次单帧识别并冻结显示 ROI 与结果 |
+| 总体胶路线检测 | `glue-vision` 已接入 RPN ROI 内理论卡尺、左右边缘对、受限刚体位姿和断胶/宽度/弯曲判定；配置 `route.json` 与 ROI 门控后启用 |
 | 配方页 | 标准宽度、预警/报警线、`mm/px`、保存和加载配方 JSON |
 | 历史页 | SQLite 记录、清空、选择记录查看详情 |
 | 统计页 | 总检测、合格率、耗时 p50/p95、判定分布和宽度分布 |
@@ -41,6 +42,7 @@ cd host
 
 - [运行与演示脚本](run-demo.bat)
 - [MVS 相机接入](deploy/CAMERA-MVS.md)
+- [模型产物与配置对应表](../docs/project/model-artifact-inventory.md)
 - [RK3588 部署](DEPLOY-RK3588.md)
 - [板端 Ubuntu 清单](deploy/UBUNTU-CHECKLIST.md)
 
@@ -60,6 +62,7 @@ infer、pipeline、store 和 app 测试均执行成功。
 ## 4. 当前边界
 
 - 已接入单路命令式相机采集，TL3588-EVM 上完成真实相机预览与按需单帧 RKNN 联调；三路时间同步、24 V 硬触发和 8 小时稳定运行未完成；
+- 真实相机配置当前未启用标准胶路卡尺，先把 RPN RoI 和量测链路保持稳定；
 - 已实现模拟检测闭环，PLC/机器人 IO 未接入；
 - 生产工作台已具备接口和状态逻辑，但总体胶路图没有真实数据源；
 - BF2-F491 RPN 的真实标注结果只代表 RPN 定位，不代表胶条宽度、缺陷或整机精度；
@@ -70,7 +73,7 @@ infer、pipeline、store 和 app 测试均执行成功。
 | 路径 | 职责 |
 |---|---|
 | `crates/core` | 配置、类型、判定、配方数据 |
-| `crates/vision` | 图像质量、分割、形态学、连通域、骨架和宽度 |
+| `crates/vision` | 图像质量、分割、形态学、连通域、骨架、宽度和总体胶路边缘对 |
 | `crates/infer` | RPN/YOLO、tract、AidLite、RKNN 适配 |
 | `crates/camera` | `FrameSource` 与 command/MVS 帧协议 |
 | `crates/pipeline` | 单帧检测编排、计时和降级 |

@@ -20,6 +20,7 @@
 | [P5 ONNX 与推理性能](algo/reports/p5-onnx.md) | ONNX 导出、数值对拍与 CPU 推理耗时基线 |
 | [演示权重报告](algo/reports/demo-weights.md) | 合成数据集、RPN 训练与 20/20 端到端演示 |
 | [RKNN（RK3588）](algo/reports/npu-rknn.md) | RKNN 转换/验证与 BF2-F491 板端 FP16 实测结果 |
+| [总体胶路边缘对检测（Rust）](algo/route-edge-pair-rust-integration.md) | 新分支理论卡尺、边缘对、位姿修正算法接入 `glue-app` 的配置与边界 |
 
 ## 上位机软件
 
@@ -57,6 +58,7 @@
 | [相机接入与 ROI 推理验证报告](project/camera-infer-verification-2026-11-22.md) | 板端相机链路、RPN 推理接入与算法耗时实测（2026-11-22） |
 | [BF2-F491 数据集检查](project/dataset-bf2-f491-audit.md) | 现场涂胶照片的规模、质量统计、标签情况与可用性评估 |
 | [BF2-F491 RK3588 部署与验证](project/bf2-f491-rk3588-deploy.md) | TL3588-EVM 接入、板端 RKNN 转换、FP16/INT8 对拍与实测结果 |
+| [模型产物与配置对应表](project/model-artifact-inventory.md) | 合成 Demo 与实际样本的 PyTorch/ONNX/RKNN 路径、配置映射和 SHA256 |
 | [Git 操作规范](project/git-workflow.md) | 分支模型、提交规范、同步/变基/推送与清理流程 |
 
 ## 数据

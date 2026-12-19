@@ -15,6 +15,7 @@ pub struct Config {
     pub locate: LocateCfg,
     pub reflect: ReflectCfg,
     pub camera: CameraCfg,
+    pub route_inspection: RouteInspectionCfg,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -184,6 +185,185 @@ impl Default for ReflectCfg {
     }
 }
 
+/// 总体胶路边缘对检测配置。
+///
+/// 标准卡尺必须来自 `route_path` 指向的标准胶路，不能由当前帧胶条骨架反推。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RouteInspectionCfg {
+    pub enabled: bool,
+    pub route_path: Option<String>,
+    /// 可选：与输入图片同 ID 的配套二值掩膜目录（用于真实样本回放）。
+    pub mask_dir: Option<String>,
+    /// 2x3 名义相机变换（route 坐标 -> 当前图像坐标），未配置时使用单位矩阵。
+    pub nominal_transform: Option<[[f64; 3]; 2]>,
+    pub roi: RouteRoiCfg,
+    pub geometry: RouteGeometryCfg,
+    pub pose: RoutePoseCfg,
+    pub measure: RouteMeasureCfg,
+    pub decide: RouteDecideCfg,
+}
+
+impl Default for RouteInspectionCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            route_path: None,
+            mask_dir: None,
+            nominal_transform: None,
+            roi: RouteRoiCfg::default(),
+            geometry: RouteGeometryCfg::default(),
+            pose: RoutePoseCfg::default(),
+            measure: RouteMeasureCfg::default(),
+            decide: RouteDecideCfg::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteCoordinateSpace {
+    Image,
+    RoiLocal,
+}
+
+impl Default for RouteCoordinateSpace {
+    fn default() -> Self {
+        Self::Image
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RouteRoiCfg {
+    pub enabled: bool,
+    pub margin_px: f64,
+    pub route_space: RouteCoordinateSpace,
+}
+
+impl Default for RouteRoiCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            margin_px: 0.0,
+            route_space: RouteCoordinateSpace::Image,
+        }
+    }
+}
+
+impl RouteInspectionCfg {
+    pub fn nominal_transform(&self) -> [[f64; 3]; 2] {
+        self.nominal_transform
+            .unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RouteGeometryCfg {
+    pub mask_foreground_threshold: f64,
+    pub step_px: f64,
+    pub image_edge_margin_px: f64,
+    pub caliper_length_factor: f64,
+    pub coarse_length_factor: f64,
+    pub ray_step_px: f64,
+    pub min_pair_ratio: f64,
+    pub max_pair_ratio: f64,
+}
+
+impl Default for RouteGeometryCfg {
+    fn default() -> Self {
+        Self {
+            mask_foreground_threshold: 0.5,
+            step_px: 12.0,
+            image_edge_margin_px: 18.0,
+            caliper_length_factor: 3.2,
+            coarse_length_factor: 4.5,
+            ray_step_px: 0.5,
+            min_pair_ratio: 0.28,
+            max_pair_ratio: 2.20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RoutePoseCfg {
+    pub enabled: bool,
+    pub max_translation_px: f64,
+    pub max_rotation_deg: f64,
+    pub robust_cutoff_px: f64,
+    pub inlier_threshold_px: f64,
+    pub min_pair_distance_px: f64,
+    pub min_inlier_ratio: f64,
+    pub min_samples: usize,
+    pub iterations: usize,
+    pub max_pair_hypotheses: usize,
+}
+
+impl Default for RoutePoseCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_translation_px: 90.0,
+            max_rotation_deg: 4.0,
+            robust_cutoff_px: 12.0,
+            inlier_threshold_px: 12.0,
+            min_pair_distance_px: 36.0,
+            min_inlier_ratio: 0.55,
+            min_samples: 12,
+            iterations: 8,
+            max_pair_hypotheses: 256,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RouteMeasureCfg {
+    pub continuity_weight: f64,
+    pub midpoint_cost_weight: f64,
+    pub width_cost_weight: f64,
+    pub strength_cost_weight: f64,
+}
+
+impl Default for RouteMeasureCfg {
+    fn default() -> Self {
+        Self {
+            continuity_weight: 0.20,
+            midpoint_cost_weight: 0.40,
+            width_cost_weight: 0.25,
+            strength_cost_weight: 0.15,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RouteDecideCfg {
+    pub width_low_ratio: f64,
+    pub width_high_ratio: f64,
+    pub position_alarm_width_factor: f64,
+    pub step_alarm_width_factor: f64,
+    pub min_defect_samples: usize,
+    pub min_step_transitions: usize,
+    pub min_valid_ratio: f64,
+}
+
+impl Default for RouteDecideCfg {
+    fn default() -> Self {
+        Self {
+            width_low_ratio: 0.75,
+            width_high_ratio: 1.25,
+            position_alarm_width_factor: 0.55,
+            step_alarm_width_factor: 1.20,
+            min_defect_samples: 5,
+            min_step_transitions: 1,
+            min_valid_ratio: 0.45,
+        }
+    }
+}
+
 /// 检测器抽象：由 `glue-infer` 实现（RPN 定位 / YOLO 反光）。
 /// 输入为灰度图原始字节（行优先、0..255），返回像素坐标框。
 pub trait ObjectDetector: Send + Sync {
@@ -279,6 +459,10 @@ pub enum VerdictCode {
     TooWide,
     WarnNarrow,
     WarnWide,
+    Bent,
+    Step,
+    InvalidLocation,
+    InvalidMeasurement,
     ReflectionSuspect,
 }
 
@@ -294,6 +478,10 @@ impl VerdictCode {
             VerdictCode::TooWide => "TOO_WIDE",
             VerdictCode::WarnNarrow => "WARN_NARROW",
             VerdictCode::WarnWide => "WARN_WIDE",
+            VerdictCode::Bent => "BENT",
+            VerdictCode::Step => "STEP",
+            VerdictCode::InvalidLocation => "INVALID_LOCATION",
+            VerdictCode::InvalidMeasurement => "INVALID_MEASUREMENT",
             VerdictCode::ReflectionSuspect => "REFLECTION_SUSPECT",
         }
     }
@@ -305,6 +493,8 @@ impl VerdictCode {
                 | VerdictCode::ReflectionSuspect
                 | VerdictCode::NoRoi
                 | VerdictCode::NoQuality
+                | VerdictCode::InvalidLocation
+                | VerdictCode::InvalidMeasurement
         )
     }
 }
@@ -330,7 +520,113 @@ pub struct Timings {
     pub quality_ms: f64,
     pub locate_ms: f64,
     pub measure_ms: f64,
+    #[serde(default)]
+    pub route_ms: f64,
     pub total_ms: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RoutePoseResult {
+    pub valid: bool,
+    pub angle_deg: f64,
+    pub tx: f64,
+    pub ty: f64,
+    pub inlier_ratio: f64,
+    pub robust_residual_px: f64,
+    pub sample_count: usize,
+    pub reason: String,
+    pub basis: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteCaliper {
+    pub index: usize,
+    pub s: f64,
+    pub center: [f64; 2],
+    pub normal: [f64; 2],
+    pub ideal_width_px: f64,
+    pub length_px: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteEdgeSample {
+    pub index: usize,
+    pub s: f64,
+    pub center: [f64; 2],
+    pub normal: [f64; 2],
+    pub ideal_width_px: f64,
+    pub left: Option<[f64; 2]>,
+    pub right: Option<[f64; 2]>,
+    pub midpoint: Option<[f64; 2]>,
+    pub width_px: Option<f64>,
+    pub width_ratio: Option<f64>,
+    pub signed_offset_px: Option<f64>,
+    pub edge_strength: f64,
+    pub status: String,
+}
+
+impl RouteEdgeSample {
+    pub fn valid(&self) -> bool {
+        self.status == "OK"
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteDefect {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub code: String,
+    pub start_index: usize,
+    pub end_index: usize,
+    pub sample_count: usize,
+    pub s_start: f64,
+    pub s_end: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RouteStatistics {
+    pub sample_count: usize,
+    pub valid_count: usize,
+    pub valid_ratio: f64,
+    pub missing_count: usize,
+    pub min_width_px: f64,
+    pub max_width_px: f64,
+    pub median_width_px: f64,
+    pub width_std_px: f64,
+    pub min_width_ratio: f64,
+    pub max_width_ratio: f64,
+    pub max_abs_position_offset_px: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteInspectionSummary {
+    pub status: String,
+    pub verdict_code: String,
+    pub message: String,
+    pub pose: RoutePoseResult,
+    pub calipers: Vec<RouteCaliper>,
+    pub samples: Vec<RouteEdgeSample>,
+    pub defects: Vec<RouteDefect>,
+    pub statistics: RouteStatistics,
+    pub notes: Vec<String>,
+    pub local_shape_residual_px: f64,
+    pub absolute_route_deviation_px: Option<f64>,
+    pub roi: Option<BBox>,
+}
+
+impl RouteInspectionSummary {
+    pub fn verdict(&self) -> VerdictCode {
+        match self.verdict_code.as_str() {
+            "OK" => VerdictCode::Ok,
+            "BROKEN" => VerdictCode::Broken,
+            "TOO_NARROW" => VerdictCode::TooNarrow,
+            "TOO_WIDE" => VerdictCode::TooWide,
+            "BENT" => VerdictCode::Bent,
+            "STEP" => VerdictCode::Step,
+            "INVALID_LOCATION" => VerdictCode::InvalidLocation,
+            _ => VerdictCode::InvalidMeasurement,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,6 +638,9 @@ pub struct FrameResult {
     /// 降级/推理失败等说明（空表示无异常），用于满足"不静默降级"。
     #[serde(default)]
     pub notes: Vec<String>,
+    /// 启用总体胶路边缘对检测时的逐卡尺结果。
+    #[serde(default)]
+    pub route: Option<RouteInspectionSummary>,
 }
 
 /// 图像质量指标（由 `glue-vision::quality_metrics` 计算），供判定使用。
@@ -617,7 +916,7 @@ mod tests {
     #[test]
     fn locate_and_reflect_default_off() {
         let c = Config::default();
-        assert!(!c.locate.enabled && !c.reflect.enabled);
+        assert!(!c.locate.enabled && !c.reflect.enabled && !c.route_inspection.enabled);
     }
 
     #[test]

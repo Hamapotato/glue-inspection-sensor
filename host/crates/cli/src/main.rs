@@ -189,6 +189,8 @@ fn inspect(
             "rois": result.rois.iter().map(|b| b.to_array()).collect::<Vec<_>>(),
             "measure": result.measure,
             "timings_ms": result.timings,
+            "route": result.route,
+            "notes": result.notes,
         }));
     }
     let summary = serde_json::json!({

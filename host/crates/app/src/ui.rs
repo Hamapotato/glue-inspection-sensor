@@ -289,7 +289,11 @@ impl HostApp {
                     let (dot, color) = match self.st.result.as_ref().map(|r| r.decision.code) {
                         Some(VerdictCode::Ok) => ("●", OK),
                         Some(c) if c.is_defect() => ("●", ALARM),
-                        Some(VerdictCode::NoQuality) => ("●", Color32::from_rgb(202, 138, 4)),
+                        Some(VerdictCode::NoQuality)
+                        | Some(VerdictCode::InvalidLocation)
+                        | Some(VerdictCode::InvalidMeasurement) => {
+                            ("●", Color32::from_rgb(202, 138, 4))
+                        }
                         Some(VerdictCode::NoRoi) => ("●", NEUTRAL),
                         _ => ("○", MUTED),
                     };
@@ -555,6 +559,39 @@ impl HostApp {
                             "耗时 {:.1} ms（定位 {:.1}，量测 {:.1}）",
                             res.timings.total_ms, res.timings.locate_ms, res.timings.measure_ms
                         ));
+                        if let Some(route) = &res.route {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new(format!("胶路边缘对：{}", route.status))
+                                    .strong()
+                                    .color(verdict_color_by_name(&route.verdict_code)),
+                            );
+                            ui.label(format!(
+                                "卡尺 {}/{} ｜ 位姿内点 {:.0}%",
+                                route.statistics.valid_count,
+                                route.statistics.sample_count,
+                                route.pose.inlier_ratio * 100.0
+                            ));
+                            ui.label(format!(
+                                "宽度比 {:.2}–{:.2} ｜ 最大偏移 {:.1} px",
+                                route.statistics.min_width_ratio,
+                                route.statistics.max_width_ratio,
+                                route.statistics.max_abs_position_offset_px
+                            ));
+                            ui.label(format!("路线耗时 {:.1} ms", res.timings.route_ms));
+                            for defect in &route.defects {
+                                ui.colored_label(
+                                    ALARM,
+                                    format!(
+                                        "{} ×{}（s {:.3}–{:.3}）",
+                                        defect.code,
+                                        defect.sample_count,
+                                        defect.s_start,
+                                        defect.s_end
+                                    ),
+                                );
+                            }
+                        }
                         for n in &res.notes {
                             ui.label(egui::RichText::new(n).size(12.0).color(WARN));
                         }
@@ -1610,8 +1647,13 @@ fn verdict_color(code: VerdictCode) -> Color32 {
         VerdictCode::NoQuality => Color32::from_rgb(202, 138, 4),
         VerdictCode::NoRoi => NEUTRAL,
         VerdictCode::Broken => ALARM,
-        VerdictCode::TooNarrow | VerdictCode::TooWide => WARN,
+        VerdictCode::TooNarrow | VerdictCode::TooWide | VerdictCode::Bent | VerdictCode::Step => {
+            WARN
+        }
         VerdictCode::WarnNarrow | VerdictCode::WarnWide => Color32::from_rgb(202, 138, 4),
+        VerdictCode::InvalidLocation | VerdictCode::InvalidMeasurement => {
+            Color32::from_rgb(202, 138, 4)
+        }
         VerdictCode::ReflectionSuspect => Color32::from_rgb(124, 58, 237),
     }
 }
@@ -1622,6 +1664,8 @@ fn verdict_color_by_name(name: &str) -> Color32 {
         "NO_ROI" => NEUTRAL,
         "BROKEN" => ALARM,
         "TOO_NARROW" | "TOO_WIDE" => WARN,
+        "BENT" | "STEP" => ALARM,
+        "INVALID_LOCATION" | "INVALID_MEASUREMENT" => Color32::from_rgb(202, 138, 4),
         _ => Color32::from_rgb(202, 138, 4),
     }
 }
@@ -1656,6 +1700,65 @@ fn draw_overlay(painter: &egui::Painter, rect: egui::Rect, result: &FrameResult,
             width_text,
             egui::FontId::proportional(18.0),
             Color32::from_rgb(253, 224, 71),
+        );
+    }
+    if let Some(route) = &result.route {
+        let abnormal = |index: usize| {
+            route
+                .defects
+                .iter()
+                .any(|defect| index >= defect.start_index && index <= defect.end_index)
+        };
+        let point = |value: [f64; 2]| {
+            egui::pos2(
+                rect.left() + value[0] as f32 * scale,
+                rect.top() + value[1] as f32 * scale,
+            )
+        };
+        for sample in &route.samples {
+            let Some(caliper) = route
+                .calipers
+                .iter()
+                .find(|caliper| caliper.index == sample.index)
+            else {
+                continue;
+            };
+            let half = caliper.length_px / 2.0;
+            let start = [
+                sample.center[0] - sample.normal[0] * half,
+                sample.center[1] - sample.normal[1] * half,
+            ];
+            let end = [
+                sample.center[0] + sample.normal[0] * half,
+                sample.center[1] + sample.normal[1] * half,
+            ];
+            let color = if !sample.valid() {
+                ALARM
+            } else if abnormal(sample.index) {
+                Color32::from_rgb(217, 70, 239)
+            } else {
+                Color32::from_rgb(251, 191, 36)
+            };
+            painter.line_segment(
+                [point(start), point(end)],
+                egui::Stroke::new(1.5_f32, color),
+            );
+            for edge in [sample.left, sample.right].into_iter().flatten() {
+                painter.circle_filled(point(edge), 1.8_f32, Color32::from_rgb(34, 211, 238));
+            }
+            if let Some(midpoint) = sample.midpoint {
+                painter.circle_filled(point(midpoint), 1.6_f32, color);
+            }
+        }
+        painter.text(
+            egui::pos2(rect.left() + 10.0, rect.top() + 38.0),
+            egui::Align2::LEFT_TOP,
+            format!(
+                "胶路 {} ｜ 边缘对 {}/{}",
+                route.verdict_code, route.statistics.valid_count, route.statistics.sample_count
+            ),
+            egui::FontId::proportional(14.0),
+            verdict_color_by_name(&route.verdict_code),
         );
     }
 }

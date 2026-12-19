@@ -124,6 +124,7 @@ fn run_camera(
             "rois": r.rois.iter().map(|b| b.to_array()).collect::<Vec<_>>(),
             "timings_ms": r.timings,
             "notes": r.notes,
+            "route": r.route,
         });
         append_line(&state_path, &record)?;
         n += 1;
@@ -153,6 +154,8 @@ fn run_once(
             "width_mm": r.decision.width_mm,
             "rois": r.rois.iter().map(|b| b.to_array()).collect::<Vec<_>>(),
             "timings_ms": r.timings,
+            "route": r.route,
+            "notes": r.notes,
         });
         if let Some(sp) = state {
             append_line(sp, &record)?;

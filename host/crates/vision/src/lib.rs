@@ -1,8 +1,14 @@
 //! 视觉算法：灰度图、Otsu、形态学、连通域、Zhang-Suen 骨架、骨架长度、宽度换算。
 //! 纯 Rust 实现（不依赖 OpenCV），语义对齐 Python 端 `algo/preprocess.py`、`algo/measure.py`。
 
+mod route;
+
 use anyhow::{bail, Result};
 use glue_core::{BBox, Config, Measure, QualityMetrics};
+
+pub use route::{
+    inspect_route_mask, inspect_route_mask_in_roi, roi_route_transform, RouteTemplate,
+};
 
 #[derive(Debug, Clone)]
 pub struct GrayImage {
