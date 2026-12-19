@@ -38,6 +38,21 @@ DEFAULT_SDK_PATHS = [
 ]
 
 AUTO_MODES = {"off": 0, "once": 1, "continuous": 2}
+MVS_ERROR_NAMES = {
+    0x80000007: "MV_E_NODATA",
+    0x80000300: "MV_E_USB_READ",
+    0x80000301: "MV_E_USB_WRITE",
+    0x80000302: "MV_E_USB_DEVICE",
+    0x80000303: "MV_E_USB_GENICAM",
+    0x80000304: "MV_E_USB_BANDWIDTH",
+    0x80000305: "MV_E_USB_DRIVER",
+}
+
+
+def fmt_mvs_error(ret: int) -> str:
+    code = ret & 0xFFFFFFFF
+    name = MVS_ERROR_NAMES.get(code, "MVS_ERROR")
+    return f"0x{code:08X} {name}"
 
 
 def load_mvimport(sdk: str | None) -> None:
@@ -92,6 +107,13 @@ def main() -> int:
     ap.add_argument("--stats", action="store_true", help="每 N 帧打印亮度统计（调曝光用）")
     ap.add_argument("--stats-every", type=int, default=10, help="每 N 帧打印一次统计")
     ap.add_argument("--sdk", default=None, help="MvImport 目录")
+    ap.add_argument("--frame-timeout-ms", type=int, default=2000, help="单帧等待超时（毫秒）")
+    ap.add_argument(
+        "--max-timeouts",
+        type=int,
+        default=5,
+        help="连续取帧失败达到该次数后退出（0 表示不退出）",
+    )
     args = ap.parse_args()
 
     load_mvimport(args.sdk)
@@ -113,7 +135,7 @@ def main() -> int:
     dev_list = MV_CC_DEVICE_INFO_LIST()
     ret = MvCamera.MV_CC_EnumDevices(MV_USB_DEVICE, dev_list)
     if ret != 0:
-        print(f"[mvs] 枚举失败 ret={ret}", file=sys.stderr)
+        print(f"[mvs] 枚举失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
         return 2
     if dev_list.nDeviceNum == 0:
         print("[mvs] 未发现 USB 相机：检查 USB3 口/线、udev 规则、是否被 MVS 客户端占用", file=sys.stderr)
@@ -126,11 +148,12 @@ def main() -> int:
     info = cast(dev_list.pDeviceInfo[args.device], POINTER(MV_CC_DEVICE_INFO)).contents
     ret = cam.MV_CC_CreateHandle(info)
     if ret != 0:
-        print(f"[mvs] CreateHandle 失败 ret={ret}", file=sys.stderr)
+        print(f"[mvs] CreateHandle 失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
         return 1
     ret = cam.MV_CC_OpenDevice(MV_ACCESS_Exclusive, 0)
     if ret != 0:
-        print(f"[mvs] OpenDevice 失败 ret={ret}（设备可能被占用）", file=sys.stderr)
+        print(f"[mvs] OpenDevice 失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
+        cam.MV_CC_DestroyHandle()
         return 1
     cam.MV_CC_SetEnumValue("TriggerMode", MV_TRIGGER_MODE_OFF)
 
@@ -164,21 +187,32 @@ def main() -> int:
 
     ret = cam.MV_CC_StartGrabbing()
     if ret != 0:
-        print(f"[mvs] StartGrabbing 失败 ret={ret}", file=sys.stderr)
+        print(f"[mvs] StartGrabbing 失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
         cam.MV_CC_CloseDevice()
+        cam.MV_CC_DestroyHandle()
         return 1
 
     period = 1.0 / args.fps if args.fps > 0 else 0.0
     frame_info = MV_FRAME_OUT_INFO_EX()
     print("[mvs] 开始采集，按 Ctrl-C 结束", file=sys.stderr)
     seq = 0
+    failures = 0
+    exit_code = 0
     try:
         while True:
             t0 = time.perf_counter()
-            ret = cam.MV_CC_GetOneFrameTimeout(payload, st_param.nCurValue, frame_info, 2000)
+            ret = cam.MV_CC_GetOneFrameTimeout(
+                payload, st_param.nCurValue, frame_info, args.frame_timeout_ms
+            )
             if ret != 0:
-                print(f"[mvs] 取帧失败 ret={ret}（超时/掉线）", file=sys.stderr)
+                failures += 1
+                print(f"[mvs] 取帧失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
+                if args.max_timeouts > 0 and failures >= args.max_timeouts:
+                    print(f"[mvs] 连续 {failures} 次取帧失败，退出采集", file=sys.stderr)
+                    exit_code = 1
+                    break
                 continue
+            failures = 0
             w, h = frame_info.nWidth, frame_info.nHeight
             if frame_info.enPixelType != PixelType_Gvsp_Mono8:
                 # 非 Mono8：转成 Mono8
@@ -193,7 +227,12 @@ def main() -> int:
                 conv.nDstBufferSize = w * h
                 ret = cam.MV_CC_ConvertPixelType(conv)
                 if ret != 0:
-                    print(f"[mvs] 像素格式转换失败 ret={ret}", file=sys.stderr)
+                    failures += 1
+                    print(f"[mvs] 像素格式转换失败 ret={fmt_mvs_error(ret)}", file=sys.stderr)
+                    if args.max_timeouts > 0 and failures >= args.max_timeouts:
+                        print(f"[mvs] 连续 {failures} 次取帧失败，退出采集", file=sys.stderr)
+                        exit_code = 1
+                        break
                     continue
                 data = bytes(dst)
             else:
@@ -215,7 +254,7 @@ def main() -> int:
         cam.MV_CC_StopGrabbing()
         cam.MV_CC_CloseDevice()
         cam.MV_CC_DestroyHandle()
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

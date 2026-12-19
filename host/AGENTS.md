@@ -122,7 +122,7 @@ host/
 
 | 操作 | 约定 |
 | --- | --- |
-| 快捷键 | `←/→` 上/下一张；`空格` 检测当前；`Ctrl+B` 批量检测；`F5` 刷新历史统计 |
+| 快捷键 | `←/→` 上/下一张；`空格` 检测当前（相机运行时对最新帧按需识别一次）；`Ctrl+B` 批量检测；`F5` 刷新历史统计 |
 | 空状态 | 必须给出下一步指引（如"请先扫描目录"） |
 | 错误 | 状态栏红色显示原因，不弹模态框打断 |
 | 长操作 | 批量检测显示进度/计数，界面保持可响应 |
@@ -204,6 +204,6 @@ cargo clippy --all-targets -- -D warnings
 ### 9.3 相机（已完成，参考现有实现）
 
 1. `glue-camera` 已实现 `FrameSource` 与 command 后端（GLUE 帧协议），MVS 由 `scripts/camera_mvs.py` 接入；
-2. GUI 相机页用独立工作线程，不阻塞 UI；
+2. GUI 相机页用独立工作线程采集；默认只刷新预览，按「检测当前」或空格才触发单帧推理，不阻塞 UI；
 3. 掉线/超时由采集线程报错，状态栏显示；详细步骤见 `deploy/CAMERA-MVS.md`；
 4. 推理后端：`--features infer`（ONNX/tract）、`--features aidlite`（AidLux）、`--features rknn`（RK3588）。

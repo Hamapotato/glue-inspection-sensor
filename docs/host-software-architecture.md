@@ -213,7 +213,7 @@
 | `glue-core` | 类型、配置、配方、判定规则 | `Config::load`、`decide()`、`FrameResult` | serde | 判定分支、配置解析 |
 | `glue-vision` | 图像算法（Otsu/形态学/连通域/骨架/宽度/标定映射） | `GrayImage`、`measure_roi()`、`locate()` | core | 合成图已知宽度 |
 | `glue-infer` | ONNX/tract、AidLite、RKNN 推理适配 | `run`、RPN/YOLO 解码与 NMS；ONNX 与 onnxruntime 对拍 <1e-6 | core, tract-onnx | 数值对拍和探测器单测通过；已按配置接入 pipeline |
-| `glue-camera` | 相机抽象：command 后端（GLUE 帧协议，MVS 由脚本接入） | `FrameSource` trait、`CameraCfg` | core | 帧协议单测；单路 MVS 待板端验证 |
+| `glue-camera` | 相机抽象：command 后端（GLUE 帧协议，MVS 由脚本接入） | `FrameSource` trait、`CameraCfg` | core | 帧协议单测；单路 MVS 已在 TL3588-EVM 完成预览与按需检测联调 |
 | `glue-pipeline` | 编排、并行、计时、降级 | `Inspector::inspect()`、`inspect_batch()` | vision, infer, core | 端到端合成图 |
 | `glue-store` | SQLite 记录/统计（已实现） | `Store::insert/recent/stats` | core | 内存库测试 |
 | `glue-app` | egui 界面（检测/相机/配方/历史/统计/设置 + 生产工作台） | 无 | pipeline, store, camera | 结果墙/状态单测 + 无头模式 |
@@ -320,7 +320,7 @@ WAL 模式；批量事务（每 50 条或 200 ms 提交）；统计用索引 `(t
 | ⑧ 显示/存储（异步） | app/store | 2 | — |
 | **合计** | | **≈ 29** | Python 版 ~340 ms（待优化） |
 
-二阶段目标：先做到"单帧 < 100 ms"（CPU 无 NPU），再冲 33 ms。2026-12-18 实测：TL3588-EVM FP16 RKNN 完整链路 p50 `26.00 ms` / p95 `33.39 ms`（25 张验证集、250 帧），已进入 30 fps 区间；相机接入后仍需复测。
+二阶段目标：先做到"单帧 < 100 ms"（CPU 无 NPU），再冲 33 ms。2026-12-18 实测：TL3588-EVM FP16 RKNN 完整链路 p50 `26.00 ms` / p95 `33.39 ms`（25 张验证集、250 帧），已进入 30 fps 区间；真实相机链路已接入，现场工况下的完整节拍仍需复测。
 
 ---
 
@@ -440,7 +440,7 @@ RPN 接入点：`glue-infer` 输出特征图（cls/reg），Rust 侧做解码 + 
 | 页面 | 内容 |
 | --- | --- |
 | 检测 | 文件目录扫描、单张/批量检测；生产工作台显示原图、处理图、总体胶路等待槽位、结果墙、单帧成功率、缺陷统计和历史缺陷列表 |
-| 相机 | 通过配置中的 `camera.command` 启停单路采集，显示最新帧、判定、宽度、耗时和 RoI 数 |
+| 相机 | 通过配置中的 `camera.command` 启停单路采集并显示实时预览；点击「检测当前」或按空格后执行一次识别，冻结该帧并显示 ROI、判定、宽度、耗时和 RoI 数 |
 | 配方 | 标准宽度、预警/报警线、`mm/px`，保存/加载配方 JSON、重新加载配置 |
 | 历史 | SQLite 记录表、刷新、清空、选择记录查看文件/判定/宽度/耗时 |
 | 统计 | 总检测、合格率、耗时 p50/p95、判定分布和宽度分布 |
@@ -466,7 +466,7 @@ Running →(相机断线)→ Degraded →(重连成功)→ Running
 
 - 主视图：图像纹理（`egui::TextureHandle`）+ 叠加层（框、骨架折线、宽度标注）；
 - 大图缩放/平移；鼠标悬停显示坐标与像素值；
-- 刷新率 ≤ 30 fps，UI 不阻塞检测（只取最新结果）。
+- 相机预览帧只刷新画面并保留最新帧，推理只在手动检测请求时由采集线程执行一次；刷新率 ≤ 30 fps，UI 线程不阻塞采集或推理。
 
 ---
 
@@ -528,9 +528,9 @@ Running →(相机断线)→ Degraded →(重连成功)→ Running
 | M2 双实现对照 | Python/Rust 同图比对 | 宽度差 ≤ 1 px、判定一致 |
 | M2.5 训练迁移 | C++/libtorch 训练工程（RPN + YOLO）、与 Python 单 batch 数值对照 | 误差 ≤ 1e-5；同数据同超参可收敛 |
 | M3 推理 | `glue-infer` 已接入 pipeline（ONNX/tract、AidLite、RKNN 三种后端，配置开关） | 数值对拍 <1e-6；演示权重端到端 20/20；板端 RPN 定位 p50 23.81 ms；AidLite 静态 ONNX invoke 约 12.96 ms；QCS8550 NPU 可行性已用官方模型验证（2.27 ms）；TL3588-EVM RKNN FP16 RPN locate p50 6.55 ms，完整链路 p50 26.00 ms（37.5 fps） |
-| M4 相机 | `glue-camera` 命令后端 + MVS 脚本（单路）；GUI 相机页；三路/触发/8 h 未做 | 单路 1440×1080 连续采集可运行；长时间稳定性待测 |
+| M4 相机 | `glue-camera` 命令后端 + MVS 脚本（单路）；GUI 实时预览 + 按需单帧检测；三路/触发/8 h 未做 | TL3588-EVM 真实相机单路预览与手动 RKNN 检测已联调；长时间稳定性待测 |
 | M5 界面 | `glue-app`（6 页面 + 生产工作台 + SQLite 历史/统计） | 文件回放闭环与生产工作台原型可演示；单路相机页可运行；总体胶路真实数据源和工件轮次清零待接 |
-| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；aarch64 Ubuntu（QCS8550）跑通；TL3588-EVM（RK3588）静态图/RPN RKNN 验证通过，相机待接入 |
+| M6 集成 | 存储/统计/报警、打包、ARM 交叉编译 | Windows 绿色包；aarch64 Ubuntu（QCS8550）跑通；TL3588-EVM（RK3588）静态图/RPN RKNN 验证通过，真实相机预览与按需检测已联调 |
 
 ---
 

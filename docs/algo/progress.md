@@ -136,7 +136,7 @@ S  软件端        ████████░░  85%   相机（MVS）、CPU/
 | C++ 训练工程（libtorch） | `feat/train-cpp` | 可跑 | RPN **319 samples/s**（Python ≈34，约 9×）；YOLO 5L **47 samples/s**（Python ≈2.7，约 17×） |
 | RK3588 无界面服务 | `feat/host-app` | 已编译/验证 | `glue-agent` aarch64-musl 静态单文件 + systemd 单元；TL3588-EVM 原生编译 `glue-cli/glue-agent --features rknn` 通过 |
 | 图像质量门控 | `feat/host-app` | 已实现 | `NO_QUALITY`（过暗/过曝/低对比度/模糊），阈值走配置，包含在 Rust workspace 55 项测试中 |
-| 相机（MVS）接入 | `feat/host-app` | 已接入 | 单路 1440×1080 Mono8 连续采集；GUI 相机页 + `--camera` 模式 |
+| 相机（MVS）接入 | `feat/host-app` | 已接入并完成板端单路联调 | 单路 1440×1080 Mono8 连续采集；GUI 实时预览 + 按需单帧 RKNN 检测；`--camera` 模式 |
 | NPU 推理 | `feat/host-app` | RK3588 已实测 | TL3588-EVM：BF2-F491 RPN FP16 RKNN locate p50 `6.55 ms`、完整链路 `26.00 ms`（`37.5 fps`）；QCS8550：AidLite/QNN 官方模型 2.27 ms，我们的 RPN 待 QNN `.ctx.bin`，见 [npu-rknn.md](reports/npu-rknn.md) |
 | ONNX 导出（B1/B2） | `feat/b1-b2-models` | 已验证 | RPN 3.87 MB、YOLO5FL 26.6 MB；onnxruntime 与 PyTorch 最大误差 2.6e-6，见 [p5-onnx.md](reports/p5-onnx.md) |
 | 端侧推理 | `feat/host-app` | 已接入 pipeline（开关控制） | `glue-infer`（tract）RPN/YOLO，与 onnxruntime 对拍 <1e-6；配置开关接入定位/反光复判；判定级对拍待训练权重（E-08） |

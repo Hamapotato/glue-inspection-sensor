@@ -6,7 +6,7 @@ use eframe::egui::Color32;
 use glue_core::{FrameResult, VerdictCode};
 use glue_vision::GrayImage;
 
-use crate::camera::{CamMsg, CameraWorker};
+use crate::camera::{CamMsg, CameraDetection, CameraWorker};
 use crate::dashboard::{DashboardState, DashboardVerdict};
 use crate::state::{AppState, Page};
 
@@ -28,7 +28,9 @@ pub struct HostApp {
     tex_key: String,
     selected: Option<i64>,
     cam: Option<CameraWorker>,
-    cam_latest: Option<(GrayImage, FrameResult, u64)>,
+    cam_latest: Option<(GrayImage, u64)>,
+    cam_snapshot: Option<(GrayImage, FrameResult, u64)>,
+    cam_detecting: bool,
     cam_tex: Option<egui::TextureHandle>,
     cam_tex_seq: u64,
     cam_error: Option<String>,
@@ -53,6 +55,8 @@ impl HostApp {
             selected: None,
             cam: None,
             cam_latest: None,
+            cam_snapshot: None,
+            cam_detecting: false,
             cam_tex: None,
             cam_tex_seq: 0,
             cam_error: None,
@@ -84,7 +88,7 @@ impl HostApp {
             self.st.load_current();
         }
         if detect {
-            self.detect_current_and_record();
+            self.detect_current_source();
         }
         if batch {
             self.detect_all_and_record();
@@ -99,6 +103,33 @@ impl HostApp {
         self.st.detect_current();
         if let Some(result) = self.st.result.as_ref() {
             self.dashboard.record(result);
+        }
+    }
+
+    fn detect_current_source(&mut self) {
+        if self.cam.is_some() {
+            self.request_camera_detection();
+        } else {
+            self.detect_current_and_record();
+        }
+    }
+
+    fn request_camera_detection(&mut self) {
+        if self.cam_detecting {
+            return;
+        }
+        if self.cam.is_none() {
+            self.st.status = "相机未启动".into();
+            return;
+        }
+        if self.cam_latest.is_none() {
+            self.st.status = "等待相机画面".into();
+            return;
+        }
+        if let Some(worker) = &self.cam {
+            worker.request_detect();
+            self.cam_detecting = true;
+            self.st.status = "正在检测当前相机帧".into();
         }
     }
 
@@ -122,17 +153,24 @@ impl HostApp {
     }
 
     fn ensure_camera_texture(&mut self, ctx: &egui::Context) {
-        let Some((img, _, seq)) = self.cam_latest.as_ref() else {
+        let (img, seq) = if let Some((img, _, seq)) = self.cam_snapshot.as_ref() {
+            (img, *seq)
+        } else if let Some((img, seq)) = self.cam_latest.as_ref() {
+            (img, *seq)
+        } else {
             return;
         };
-        if self.cam_tex.is_some() && self.cam_tex_seq == *seq {
+        if self.cam_tex.is_some() && self.cam_tex_seq == seq {
             return;
         }
         let rgba: Vec<u8> = img.data.iter().flat_map(|&v| [v, v, v, 255]).collect();
         let color = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &rgba);
-        self.cam_tex =
-            Some(ctx.load_texture(format!("cam-{seq}"), color, egui::TextureOptions::LINEAR));
-        self.cam_tex_seq = *seq;
+        if let Some(tex) = &mut self.cam_tex {
+            tex.set(color, egui::TextureOptions::LINEAR);
+        } else {
+            self.cam_tex = Some(ctx.load_texture("cam-live", color, egui::TextureOptions::LINEAR));
+        }
+        self.cam_tex_seq = seq;
     }
 
     fn nav(&mut self, ctx: &egui::Context) {
@@ -271,6 +309,8 @@ impl HostApp {
                 self.cam_error = None;
                 self.cam_frames = 0;
                 self.cam_latest = None;
+                self.cam_snapshot = None;
+                self.cam_detecting = false;
                 self.cam_tex = None;
                 self.cam_tex_seq = 0;
                 self.st.status = "相机采集中".into();
@@ -284,22 +324,33 @@ impl HostApp {
 
     fn camera_stop(&mut self) {
         self.cam = None;
+        self.cam_latest = None;
+        self.cam_snapshot = None;
+        self.cam_detecting = false;
+        self.cam_tex = None;
+        self.cam_tex_seq = 0;
+        self.cam_frames = 0;
+        self.cam_fps = 0.0;
+        self.cam_error = None;
         self.st.status = "相机已停止".into();
     }
 
     fn camera_poll(&mut self) {
-        let msgs = {
+        let (msgs, detections) = {
             let Some(w) = &self.cam else { return };
-            let mut v = Vec::new();
+            let mut msgs = Vec::new();
+            let mut detections = Vec::new();
             while let Some(m) = w.try_recv() {
-                v.push(m);
+                msgs.push(m);
             }
-            v
+            while let Some(detection) = w.try_recv_detection() {
+                detections.push(detection);
+            }
+            (msgs, detections)
         };
         for m in msgs {
             match m {
-                CamMsg::Frame { img, result, seq } => {
-                    self.dashboard.record(&result);
+                CamMsg::Frame { img, seq } => {
                     self.cam_frames += 1;
                     let secs = self
                         .cam
@@ -308,18 +359,53 @@ impl HostApp {
                         .unwrap_or(1.0)
                         .max(0.001);
                     self.cam_fps = self.cam_frames as f32 / secs;
-                    self.cam_latest = Some((img, result, seq));
+                    self.cam_latest = Some((img, seq));
                 }
                 CamMsg::Error(e) => {
                     self.cam_error = Some(e.clone());
                     self.st.status = format!("相机错误：{e}");
                     self.cam = None;
+                    self.cam_detecting = false;
                 }
                 CamMsg::Stopped => {
                     self.cam = None;
+                    self.cam_detecting = false;
                 }
             }
         }
+        for detection in detections {
+            self.camera_detection_received(detection);
+        }
+    }
+
+    fn camera_detection_received(&mut self, detection: CameraDetection) {
+        let CameraDetection { img, result, seq } = detection;
+        if self
+            .cam_latest
+            .as_ref()
+            .map_or(true, |(_, latest_seq)| seq >= *latest_seq)
+        {
+            self.cam_latest = Some((img.clone(), seq));
+        }
+        let verdict = result.decision.code.as_str().to_string();
+        let width = result.decision.width_mm;
+        let total = result.timings.total_ms;
+        let name = format!("camera-{seq}");
+        let insert_error = self.st.store.insert(&name, &verdict, width, total).err();
+        self.dashboard.record(&result);
+        self.cam_snapshot = Some((img, result, seq));
+        self.cam_detecting = false;
+        if let Some(e) = insert_error {
+            self.st.status = format!("相机帧 #{seq} 已检测，但入库失败：{e}");
+        } else {
+            self.st.status = format!(
+                "相机帧 #{seq}: {verdict}，{:.2} mm，{:.1} ms",
+                width.unwrap_or(0.0),
+                total
+            );
+        }
+        self.st.refresh_history();
+        self.st.refresh_stats();
     }
 
     fn camera_page(&mut self, ui: &mut egui::Ui) {
@@ -335,7 +421,42 @@ impl HostApp {
                     if ui.button("停止").clicked() {
                         self.camera_stop();
                     }
-                    ui.label(format!("状态：{}", if self.cam.is_some() { "采集中" } else { "已停止" }));
+                    ui.separator();
+                    let can_detect =
+                        self.cam.is_some() && self.cam_latest.is_some() && !self.cam_detecting;
+                    let detect_text = if self.cam_detecting {
+                        "检测中..."
+                    } else {
+                        "检测当前（空格）"
+                    };
+                    if ui
+                        .add_enabled(
+                            can_detect,
+                            egui::Button::new(egui::RichText::new(detect_text).strong())
+                                .fill(Color32::from_rgb(37, 99, 235)),
+                        )
+                        .clicked()
+                    {
+                        self.request_camera_detection();
+                    }
+                    if ui
+                        .add_enabled(self.cam_snapshot.is_some(), egui::Button::new("恢复实时"))
+                        .clicked()
+                    {
+                        self.cam_snapshot = None;
+                        self.cam_tex_seq = 0;
+                        self.ensure_camera_texture(ui.ctx());
+                        self.st.status = "已恢复实时预览".into();
+                    }
+                    ui.separator();
+                    let status = if self.cam_detecting {
+                        "检测中"
+                    } else if self.cam.is_some() {
+                        "采集中"
+                    } else {
+                        "已停止"
+                    };
+                    ui.label(format!("状态：{status}"));
                     if self.cam_frames > 0 {
                         ui.label(format!("帧数 {} ｜ {:.1} fps", self.cam_frames, self.cam_fps));
                     }
@@ -361,12 +482,44 @@ impl HostApp {
                 .inner_margin(8)
                 .corner_radius(8)
                 .show(ui, |ui| {
-                    let h = img_w * 0.75;
-                    ui.set_min_size(egui::vec2(img_w - 16.0, h));
-                    if let Some(tex) = &self.cam_tex {
-                        ui.add(
-                            egui::Image::new(tex).fit_to_exact_size(egui::vec2(img_w - 16.0, h)),
-                        );
+                    let preview_w = (img_w - 16.0).max(1.0);
+                    let default_h = preview_w * 0.75;
+                    ui.set_min_size(egui::vec2(preview_w, default_h));
+                    let display = if let Some((img, res, seq)) = &self.cam_snapshot {
+                        Some((img, Some(res), *seq))
+                    } else {
+                        self.cam_latest.as_ref().map(|(img, seq)| (img, None, *seq))
+                    };
+                    if let Some((img, res, _)) = display {
+                        if let Some(tex) = &self.cam_tex {
+                            let aspect = if img.w > 0 {
+                                img.h as f32 / img.w as f32
+                            } else {
+                                0.75
+                            };
+                            let preview_h = (preview_w * aspect).max(1.0);
+                            ui.set_min_size(egui::vec2(preview_w, preview_h));
+                            let resp = ui.add(
+                                egui::Image::new(tex)
+                                    .fit_to_exact_size(egui::vec2(preview_w, preview_h)),
+                            );
+                            let painter = ui.painter_at(resp.rect);
+                            if let Some(res) = res {
+                                draw_overlay(
+                                    &painter,
+                                    resp.rect,
+                                    res,
+                                    preview_w / img.w.max(1) as f32,
+                                );
+                            }
+                        } else {
+                            ui.centered_and_justified(|ui| {
+                                ui.label(
+                                    egui::RichText::new("尚未采集到帧：点击「启动相机」")
+                                        .color(Color32::from_rgb(203, 213, 225)),
+                                );
+                            });
+                        }
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.label(
@@ -377,13 +530,17 @@ impl HostApp {
                     }
                 });
             ui.add_space(12.0);
-            if let Some((_, res, _)) = &self.cam_latest {
+            if let Some((_, res, seq)) = &self.cam_snapshot {
                 egui::Frame::default()
                     .fill(Color32::WHITE)
                     .inner_margin(12)
                     .corner_radius(8)
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new("判定").size(12.0).color(MUTED));
+                        ui.label(
+                            egui::RichText::new(format!("判定 · 帧 #{seq}"))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
                         ui.label(
                             egui::RichText::new(res.decision.code.as_str())
                                 .size(22.0)
@@ -403,6 +560,24 @@ impl HostApp {
                         }
                         ui.label(format!("RoI：{}", res.rois.len()));
                     });
+            } else if self.cam.is_some() || self.cam_latest.is_some() {
+                egui::Frame::default()
+                    .fill(Color32::WHITE)
+                    .inner_margin(12)
+                    .corner_radius(8)
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("尚未检测")
+                                .size(14.0)
+                                .strong()
+                                .color(TEXT),
+                        );
+                        ui.label(
+                            egui::RichText::new("点击「检测当前」或按空格识别一次")
+                                .size(12.0)
+                                .color(MUTED),
+                        );
+                    });
             }
         });
     }
@@ -413,18 +588,29 @@ impl HostApp {
 
         let mut history_to_open = None;
         {
-            let camera_active = self.cam.is_some() && self.cam_latest.is_some();
+            let camera_active =
+                self.cam.is_some() && (self.cam_snapshot.is_some() || self.cam_latest.is_some());
             let view = if camera_active {
-                let (img, result, seq) = self
-                    .cam_latest
-                    .as_ref()
-                    .expect("camera_active 已确认存在最新帧");
-                DashboardImageView {
-                    texture_id: self.cam_tex.as_ref().map(|texture| texture.id()),
-                    width: img.w,
-                    height: img.h,
-                    result: Some(result),
-                    name: format!("相机实时帧 #{seq}"),
+                if let Some((img, result, seq)) = &self.cam_snapshot {
+                    DashboardImageView {
+                        texture_id: self.cam_tex.as_ref().map(|texture| texture.id()),
+                        width: img.w,
+                        height: img.h,
+                        result: Some(result),
+                        name: format!("相机检测帧 #{seq}"),
+                    }
+                } else {
+                    let (img, seq) = self
+                        .cam_latest
+                        .as_ref()
+                        .expect("camera_active 已确认存在预览帧");
+                    DashboardImageView {
+                        texture_id: self.cam_tex.as_ref().map(|texture| texture.id()),
+                        width: img.w,
+                        height: img.h,
+                        result: None,
+                        name: format!("相机实时预览 #{seq}"),
+                    }
                 }
             } else if let (Some(img), Some(texture)) =
                 (self.st.image.as_ref(), self.texture.as_ref())
@@ -506,13 +692,24 @@ impl HostApp {
                     ui.separator();
                     if ui
                         .add_enabled(
-                            self.st.image.is_some(),
-                            egui::Button::new(egui::RichText::new("检测当前（空格）").strong())
-                                .fill(Color32::from_rgb(37, 99, 235)),
+                            if self.cam.is_some() {
+                                self.cam_latest.is_some() && !self.cam_detecting
+                            } else {
+                                self.st.image.is_some()
+                            },
+                            egui::Button::new(
+                                egui::RichText::new(if self.cam_detecting {
+                                    "检测中..."
+                                } else {
+                                    "检测当前（空格）"
+                                })
+                                .strong(),
+                            )
+                            .fill(Color32::from_rgb(37, 99, 235)),
                         )
                         .clicked()
                     {
-                        self.detect_current_and_record();
+                        self.detect_current_source();
                     }
                 });
             });

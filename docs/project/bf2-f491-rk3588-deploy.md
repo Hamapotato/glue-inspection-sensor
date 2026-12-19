@@ -2,13 +2,13 @@
 
 > 目标：在无网线、仅有 WiFi/局域网的条件下，把 BF2-F491 RPN 模型部署到 TL3588-EVM（Ubuntu 22.04）并完成板端验证。
 >
-> 当前状态（2026-12-18，TL3588-EVM）：
+> 当前状态（2026-12-19，TL3588-EVM）：
 > - 已通过 SSH 连接 `root@10.146.247.189`，板端为 `Linux 6.1.141-rt36 aarch64`，8 CPU / 3.8GB RAM；
 > - 已在板端原生编译 `glue-cli` / `glue-agent`（Rust 1.100.1，`--features rknn`）；
 > - 已使用资料包 `Demo.zip` 内的 `rknn-toolkit2 2.3.2` aarch64 wheel 在板端完成 `.rknn` 转换；
 > - 推荐模型为 FP16：验证集 Top-1 IoU `0.8625`、命中率 `96%`，locate p50 `6.55 ms`；
 > - INT8 仅用于速度对照：locate p50 `3.50 ms`，但 Top-1 IoU 降至 `0.7906`、命中率 `88%`；
-> - 海康 USB3 相机尚未接入，`/opt/MVS` 未安装，相机采集链路尚未实测。
+> - 海康 `MV-CB016-10UM-S` 与 MVS 5.1.1 已接入；GUI 已完成真实相机实时预览、按需单帧 FP16 RKNN 检测、结果入库和 ROI 叠加联调。
 
 ## 1. 文件与产物
 
@@ -19,6 +19,7 @@
 | `outputs/bf2_f491_rpn_320_w32_e120_seed0/rknn/rpn-fp16.rknn` | **推荐部署模型**（FP16，约 2.01 MB） |
 | `outputs/bf2_f491_rpn_320_w32_e120_seed0/rknn/rpn-int8.rknn` | INT8 对照模型（约 1.06 MB，精度有损失） |
 | `configs/experiments/bf2-f491-rknn.yaml` | 推荐 RK3588 NPU 配置（FP16） |
+| `configs/experiments/bf2-f491-rknn-camera.yaml` | 板端真实相机 + FP16 RKNN 联调配置 |
 | `configs/experiments/bf2-f491-rknn-int8.yaml` | INT8 速度对照配置 |
 | `outputs/bf2_f491_train_calib_flat/` | 74 张训练集原图，INT8 量化时取前 50 张做校准 |
 | `outputs/bf2_f491_rpn_320_w32_e120_seed0/board_eval_rpn_*.json` | 板端精度/耗时 JSON |
@@ -222,14 +223,16 @@ INT8 实测：最差 reg 误差 `0.65907`，未通过。
 
 未标定时 `width_mm` 为 `null`，只输出像素宽度；接入相机后可用 `--mm-per-px` 或配置文件标定值换算毫米。
 
-### 5.3 相机接入（待硬件接入）
+### 5.3 相机接入（已打通）
 
-当前 `lsusb` 未发现海康 `MV-CB016-10UM-S`（USB ID `2bdf:0001`），`/opt/MVS` 不存在，板端相机链路尚未验证。接入后：
+板端已安装 MVS 5.1.1，`lsusb` 可发现海康 `MV-CB016-10UM-S`（USB ID `2bdf:0001`），
+GUI 已验证实时预览与按需单帧 RKNN 检测：预览阶段不执行推理，按「检测当前」或空格后
+对下一帧推理一次，并显示 ROI、像素宽度、判定与耗时。
 
 1. 相机接评估板 `CON14 USB3.1 HOST`，不要接 `CON12 USB3.1 OTG`；
-2. 安装海康 MVS Linux aarch64 SDK 并配置 udev；
-3. 先运行 `python3 scripts/camera_mvs.py --device 0 --fps 10 --stats` 验证采集；
-4. 再用 `glue-agent --config configs/experiments/bf2-f491-rknn.yaml --camera --frames 100` 跑相机模式。
+2. 启动脚本使用 `/opt/glue/configs/experiments/bf2-f491-rknn-camera.yaml`；
+3. 先运行 `python3 scripts/camera_mvs.py --device 0 --fps 10 --exposure-us 90000 --gain-db 0 --stats` 验证采图；
+4. GUI 使用 `/opt/glue/run-glue-app.sh` 启动；命令行连续检测仍可用 `glue-agent --camera`。
 
 ## 6. 板端实测结果（2026-12-18）
 
