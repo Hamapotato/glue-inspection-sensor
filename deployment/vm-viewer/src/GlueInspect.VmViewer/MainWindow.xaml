@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:GlueInspect.VmViewer.Controls"
         Title="涂胶在线检测工作台"
-        Width="1640" Height="980" MinWidth="1180" MinHeight="720"
+        Width="1880" Height="1000" MinWidth="1480" MinHeight="760"
         WindowStartupLocation="CenterScreen"
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
@@ -27,23 +27,23 @@
                 <Border Width="42" Height="42" CornerRadius="10"
                         Background="#173847" BorderBrush="#2E7894" BorderThickness="1"
                         VerticalAlignment="Center">
-                    <TextBlock Text="VM" FontSize="16" FontWeight="Bold" Foreground="#75DDF7"
+                    <TextBlock Text="GI" FontSize="16" FontWeight="Bold" Foreground="#75DDF7"
                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
 
                 <StackPanel Grid.Column="1" Margin="14,9,24,8">
                     <DockPanel>
                         <TextBlock Text="涂胶在线检测工作台" Style="{StaticResource Title}" />
-                        <TextBlock Text="  生产结果界面原型" FontSize="12"
+                        <TextBlock Text="  输入控制与检测结果" FontSize="12"
                                    Foreground="{StaticResource MutedBrush}"
                                    VerticalAlignment="Bottom" Margin="0,0,0,3" />
                         <TextBlock Text="{Binding FrameCount, StringFormat=本次运行收帧 {0}}"
                                    Style="{StaticResource Hint}" HorizontalAlignment="Right" />
                     </DockPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                        <TextBlock Text="GIFR v1 内存帧" Foreground="#75DDF7"
+                        <TextBlock Text="GIFR v1 / 本地控制帧" Foreground="#75DDF7"
                                    FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock Text="  ·  OK 不落盘  ·  NG 保存双图  ·  "
+                        <TextBlock Text="  ·  OK 不落盘  ·  NG 保存图像与结果  ·  "
                                    Style="{StaticResource Hint}" />
                         <TextBlock Text="{Binding HistoryFolder}" Style="{StaticResource Hint}"
                                    TextTrimming="CharacterEllipsis" MaxWidth="500" />
@@ -78,14 +78,319 @@
             </Grid>
         </Border>
 
-        <!-- 左侧图像四宫格，右侧结果墙和统计 -->
+        <!-- 左侧控制栏、中间图像四宫格、右侧结果墙和统计 -->
         <Grid Grid.Row="1" Margin="14">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="286" />
+                <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="376" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="360" />
             </Grid.ColumnDefinitions>
 
-            <Grid Grid.Column="0" Margin="0,0,12,0">
+            <!-- 左侧控制栏 -->
+            <Border Grid.Column="0" Style="{StaticResource Card}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="64" />
+                        <RowDefinition Height="46" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Margin="14,10,14,4">
+                        <TextBlock Text="输入控制台" Style="{StaticResource SectionTitle}" />
+                        <TextBlock Text="选择图片后送入自研缺陷检测系统"
+                                   Style="{StaticResource Hint}"
+                                   FontSize="11" Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" Margin="10,2,10,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Content="输入控制"
+                                Command="{Binding Controller.ShowInputPanelCommand}"
+                                Padding="8,5">
+                            <Button.Style>
+                                <Style TargetType="Button"
+                                       BasedOn="{StaticResource ToolButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Controller.IsInputPanelVisible}"
+                                                     Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{StaticResource AccentDarkBrush}" />
+                                            <Setter Property="BorderBrush" Value="#2E7894" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Grid.Column="2" Content="系统接口"
+                                Command="{Binding Controller.ShowSystemPanelCommand}"
+                                Padding="8,5">
+                            <Button.Style>
+                                <Style TargetType="Button"
+                                       BasedOn="{StaticResource ToolButton}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Controller.IsSystemPanelVisible}"
+                                                     Value="True">
+                                            <Setter Property="Background"
+                                                    Value="{StaticResource AccentDarkBrush}" />
+                                            <Setter Property="BorderBrush" Value="#2E7894" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </Grid>
+
+                    <!-- 输入控制页 -->
+                    <Grid Grid.Row="2" Margin="10,0,10,10">
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Controller.IsInputPanelVisible}"
+                                                 Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Button Content="打开图片文件夹"
+                                Command="{Binding Controller.OpenFolderCommand}"
+                                Style="{StaticResource PrimaryButton}"
+                                Padding="10,8" />
+
+                        <Border Grid.Row="1" Background="#0E141C"
+                                BorderBrush="#273340" BorderThickness="1"
+                                CornerRadius="7" Padding="9,7" Margin="0,8,0,0">
+                            <StackPanel>
+                                <TextBlock Text="{Binding Controller.FolderSummary}"
+                                           Foreground="#DDE6F0" FontSize="12"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Controller.FolderPath}"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="10" Margin="0,3,0,0"
+                                           TextWrapping="Wrap" MaxHeight="44" />
+                            </StackPanel>
+                        </Border>
+
+                        <Grid Grid.Row="2" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Content="连续输入"
+                                    Command="{Binding Controller.StartContinuousCommand}"
+                                    Style="{StaticResource ToolButton}"
+                                    Padding="7,7" />
+                            <Button Grid.Column="2" Content="停止连续"
+                                    Command="{Binding Controller.StopContinuousCommand}"
+                                    Style="{StaticResource ToolButton}"
+                                    Padding="7,7" />
+                        </Grid>
+
+                        <Grid Grid.Row="3" Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="70" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="间隔 ms" Style="{StaticResource Hint}"
+                                       VerticalAlignment="Center" />
+                            <TextBox Grid.Column="2" Text="{Binding Controller.IntervalMs, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource PathBox}" Padding="6,4" />
+                            <Button Grid.Column="4" Content="检测当前"
+                                    Command="{Binding Controller.InspectCurrentCommand}"
+                                    Style="{StaticResource ToolButton}"
+                                    Padding="8,5" />
+                        </Grid>
+
+                        <Border Grid.Row="4" Background="#111920"
+                                BorderBrush="#263341" BorderThickness="1"
+                                CornerRadius="7" Padding="9,7" Margin="0,8,0,8">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock Text="当前输入" Style="{StaticResource Hint}" />
+                                    <TextBlock DockPanel.Dock="Right"
+                                               Text="{Binding Controller.ProgressText}"
+                                               Foreground="#75DDF7" FontSize="11"
+                                               FontWeight="SemiBold" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding Controller.SelectedResult}"
+                                           Foreground="#E8EDF4" FontSize="11"
+                                           TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding Controller.Status}"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="10" TextWrapping="Wrap"
+                                           Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <DockPanel Grid.Row="5" Margin="2,0,2,5">
+                            <TextBlock Text="图片列表" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="  单击即输入"
+                                       Style="{StaticResource Hint}"
+                                       VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ListBox Grid.Row="5" Margin="0,25,0,0"
+                                 ItemsSource="{Binding Controller.Images}"
+                                 SelectedItem="{Binding Controller.SelectedImage, Mode=TwoWay}"
+                                 Background="Transparent" BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Background" Value="Transparent" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="Margin" Value="0,0,0,6" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter Property="Background" Value="#173847" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#111920"
+                                            BorderBrush="#263341" BorderThickness="1"
+                                            CornerRadius="7" Padding="6">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="72" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="72" Height="48" Background="#080C11"
+                                                    CornerRadius="4" ClipToBounds="True">
+                                                <Image Source="{Binding Thumbnail}"
+                                                       Stretch="UniformToFill" />
+                                            </Border>
+                                            <StackPanel Grid.Column="2"
+                                                        VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding FileName}"
+                                                           Foreground="#E8EDF4" FontSize="11"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding ResultText}"
+                                                           Margin="0,4,0,0"
+                                                           FontSize="10"
+                                                           Foreground="#A8B3C1">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground"
+                                                                    Value="#A8B3C1" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Verdict}"
+                                                                             Value="OK">
+                                                                    <Setter Property="Foreground"
+                                                                            Value="#55D6A5" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding Verdict}"
+                                                                             Value="NG">
+                                                                    <Setter Property="Foreground"
+                                                                            Value="#FF7786" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding Verdict}"
+                                                                             Value="ERROR">
+                                                                    <Setter Property="Foreground"
+                                                                            Value="#F4B742" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+
+                    <!-- 系统接口页 -->
+                    <ScrollViewer Grid.Row="2" Margin="10,0,10,10"
+                                  VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Controller.IsSystemPanelVisible}"
+                                                 Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <StackPanel>
+                            <Border Background="#0E141C" BorderBrush="#273340"
+                                    BorderThickness="1" CornerRadius="7"
+                                    Padding="9" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="检测后端"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding Controller.BackendName}"
+                                               Foreground="#75DDF7" FontSize="11"
+                                               TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding Controller.BackendContractText}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="#0E141C" BorderBrush="#273340"
+                                    BorderThickness="1" CornerRadius="7"
+                                    Padding="9" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Text="相机图像源"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding Controller.CameraSourceStatus}"
+                                               Foreground="#F4B742" FontSize="11"
+                                               TextWrapping="Wrap" Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding Controller.CameraContractText}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Border Background="#0E141C" BorderBrush="#273340"
+                                    BorderThickness="1" CornerRadius="7"
+                                    Padding="9">
+                                <StackPanel>
+                                    <TextBlock Text="工作路径"
+                                               Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="{Binding Controller.WorkspaceRoot}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,5,0,0" />
+                                    <TextBlock Text="{Binding Controller.ControllerOutputFolder}"
+                                               Style="{StaticResource Hint}"
+                                               FontSize="10" TextWrapping="Wrap"
+                                               Margin="0,5,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Column="2">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="10" />
@@ -108,7 +413,7 @@
                         <DockPanel Margin="14,0,10,0" LastChildFill="False">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="原始图像" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="VM 输入原图" Style="{StaticResource Hint}"
+                                <TextBlock Text="文件夹或相机输入原图" Style="{StaticResource Hint}"
                                            FontSize="11" Margin="0,1,0,0" />
                             </StackPanel>
                             <Button DockPanel.Dock="Right" Content="适应窗口"
@@ -142,8 +447,8 @@
                         </Grid.RowDefinitions>
                         <DockPanel Margin="14,0,10,0" LastChildFill="False">
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="处理后的图像" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="VM 卡尺图、边缘与缺陷框"
+                                <TextBlock Text="检测叠加图" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="理论卡尺、边缘对与缺陷证据"
                                            Style="{StaticResource Hint}"
                                            FontSize="11" Margin="0,1,0,0" />
                             </StackPanel>
@@ -174,7 +479,7 @@
                         Style="{StaticResource Card}"
                         AutomationProperties.Name="预留空置区域" />
 
-                <!-- 右下：总体胶路图槽位；当前协议没有第三张总览图 -->
+                <!-- 右下：总体胶路质量图 -->
                 <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Card}">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -182,35 +487,57 @@
                             <RowDefinition Height="*" />
                             <RowDefinition Height="30" />
                         </Grid.RowDefinitions>
-                        <StackPanel Margin="14,0" VerticalAlignment="Center">
-                            <TextBlock Text="总体胶路图" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="用于标示工件总体胶路与当前局部拍摄段"
-                                       Style="{StaticResource Hint}"
-                                       FontSize="11" Margin="0,1,0,0" />
-                        </StackPanel>
+                        <DockPanel Margin="14,0,10,0" LastChildFill="False">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="总体胶路图" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="理论路线、当前拍摄段与缺陷位置"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="11" Margin="0,1,0,0" />
+                            </StackPanel>
+                            <Button DockPanel.Dock="Right" Content="适应窗口"
+                                    Style="{StaticResource ToolButton}"
+                                    Padding="10,4" VerticalAlignment="Center"
+                                    Click="FitRouteMap_Click" />
+                        </DockPanel>
                         <Border Grid.Row="1" Margin="8,0" Background="#080C11"
                                 CornerRadius="8" ClipToBounds="True">
                             <Grid>
-                                <TextBlock Text="等待总体胶路图数据源"
-                                           Foreground="#A8B3C1" FontSize="14"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Text="当前 GIFR v1 只发送原图与处理图"
-                                           Style="{StaticResource Hint}"
-                                           HorizontalAlignment="Center"
-                                           VerticalAlignment="Center"
-                                           Margin="0,30,0,0" />
+                                <controls:ImageViewer x:Name="RouteMapViewer"
+                                                       Source="{Binding RouteMapImage}" />
+                                <StackPanel HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasRouteMap}"
+                                                             Value="True">
+                                                    <Setter Property="Visibility"
+                                                            Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock Text="等待总体胶路图数据源"
+                                               Foreground="#A8B3C1" FontSize="14"
+                                               HorizontalAlignment="Center" />
+                                    <TextBlock Text="本地控制帧会同时送入第三张总体胶路图"
+                                               Style="{StaticResource Hint}"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,5,0,0" />
+                                </StackPanel>
                             </Grid>
                         </Border>
-                        <TextBlock Text="尚未确定总体图来源及局部图对应关系"
+                        <TextBlock Text="{Binding RouteMapName}"
                                    Grid.Row="2" Margin="14,0"
                                    Style="{StaticResource Hint}"
+                                   TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </Border>
             </Grid>
 
-            <Grid Grid.Column="1">
+            <Grid Grid.Column="4">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="0.34*" />
                     <RowDefinition Height="12" />
@@ -575,7 +902,7 @@
             <Grid Margin="18,0">
                 <TextBlock Text="{Binding Status}"
                            Style="{StaticResource Hint}" VerticalAlignment="Center" />
-                <TextBlock Text="VisionMaster 内存帧  ·  前端仅显示结果，不执行检测算法"
+                <TextBlock Text="文件夹/相机输入  ·  自研后端检测  ·  三图统一展示"
                            Style="{StaticResource Hint}"
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>

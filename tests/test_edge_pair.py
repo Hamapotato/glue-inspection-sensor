@@ -21,7 +21,10 @@ from algo.route_dataset import (  # noqa: E402
 )
 from algo.route_model import RouteTemplate, build_route_calipers  # noqa: E402
 from algo.route_pipeline import RouteInspector  # noqa: E402
-from algo.route_visualize import draw_route_inspection  # noqa: E402
+from algo.route_visualize import (  # noqa: E402
+    draw_route_inspection,
+    draw_route_quality_map,
+)
 from algo.segmentation import MaskSegmenter  # noqa: E402
 
 
@@ -221,6 +224,21 @@ class TestRouteEdgePairInspection(unittest.TestCase):
                 output.inspection,
             )
             self.assertEqual(overlay.shape, (image.shape[0], image.shape[1], 3))
+            reference = cv2.imread(
+                str(root / "global" / "route_reference.png"),
+                cv2.IMREAD_GRAYSCALE,
+            )
+            route_map = draw_route_quality_map(
+                route,
+                reference,
+                output.inspection,
+                s_view_center=label["s_view_center"],
+            )
+            self.assertEqual(
+                route_map.shape,
+                (reference.shape[0], reference.shape[1], 3),
+            )
+            self.assertFalse(np.array_equal(route_map, reference))
 
 
 if __name__ == "__main__":

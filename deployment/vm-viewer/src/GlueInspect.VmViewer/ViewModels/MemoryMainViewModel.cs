@@ -23,12 +23,16 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private readonly InspectionStatistics _statistics = new();
     private BitmapSource? _originalImage;
     private BitmapSource? _caliperImage;
+    private BitmapSource? _routeMapImage;
     private BitmapSource? _lastLiveOriginalImage;
     private BitmapSource? _lastLiveCaliperImage;
+    private BitmapSource? _lastLiveRouteMapImage;
     private string _originalName = "等待 VisionMaster 内存原图";
     private string _caliperName = "等待 VisionMaster 内存卡尺图";
+    private string _routeMapName = "等待总体胶路图";
     private string _lastLiveOriginalName = "等待 VisionMaster 内存原图";
     private string _lastLiveCaliperName = "等待 VisionMaster 内存卡尺图";
+    private string _lastLiveRouteMapName = "等待总体胶路图";
     private string _verdictText = "待判定";
     private string _verdictSubText = "等待 VM 发送内存帧";
     private string _defectSummaryText = "等待缺陷明细";
@@ -53,6 +57,11 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     {
         _options = options;
         _historyStore = new HistoryStore(options.HistoryFolder);
+        var backend = new PythonRouteInspectionBackend(options);
+        Controller = new InputControllerViewModel(
+            options,
+            backend,
+            SubmitFrameAsync);
         OpenHistoryFolderCommand = new RelayCommand(OpenHistoryFolder);
         RefreshHistoryCommand = new RelayCommand(RefreshHistory);
         ClearHistoryCommand = new RelayCommand(
@@ -76,6 +85,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public ObservableCollection<HistoryRecord> HistoryRecords { get; } = [];
     public ObservableCollection<ResultMarker> ResultMarkers { get; } = [];
     public ObservableCollection<DefectTypeCount> DefectStatistics { get; } = [];
+    public InputControllerViewModel Controller { get; }
 
     public RelayCommand OpenHistoryFolderCommand { get; }
     public RelayCommand RefreshHistoryCommand { get; }
@@ -96,6 +106,19 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _caliperImage, value);
     }
 
+    public BitmapSource? RouteMapImage
+    {
+        get => _routeMapImage;
+        private set
+        {
+            if (!SetProperty(ref _routeMapImage, value))
+                return;
+            RaisePropertyChanged(nameof(HasRouteMap));
+        }
+    }
+
+    public bool HasRouteMap => RouteMapImage is not null;
+
     public string OriginalName
     {
         get => _originalName;
@@ -106,6 +129,12 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     {
         get => _caliperName;
         private set => SetProperty(ref _caliperName, value);
+    }
+
+    public string RouteMapName
+    {
+        get => _routeMapName;
+        private set => SetProperty(ref _routeMapName, value);
     }
 
     public string VerdictText
@@ -216,6 +245,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         return _receiver.StartAsync(_options.Host, _options.Port);
     }
 
+    /// <summary>接收控制端生成的内存帧，与 VM TCP 帧共用同一展示和历史链路。</summary>
+    public Task SubmitFrameAsync(MemoryFrame frame) =>
+        ProcessFrameOnUiThreadAsync(frame);
+
     /// <summary>仅用于界面截图预览，不创建检测历史。</summary>
     public void ApplyResult(string verdict)
     {
@@ -251,6 +284,9 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         {
             var original = MemoryImageConverter.ToBitmapSource(frame.Original);
             var caliper = MemoryImageConverter.ToBitmapSource(frame.Caliper);
+            var routeMap = frame.RouteMap is null
+                ? null
+                : MemoryImageConverter.ToBitmapSource(frame.RouteMap);
             var localTime = frame.TimestampUtc.ToLocalTime();
             var brush = VerdictBrushFor(frame.Verdict);
             var subText =
@@ -259,12 +295,19 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 
             _lastLiveOriginalImage = original;
             _lastLiveCaliperImage = caliper;
-            _lastLiveOriginalName =
-                $"内存原图 · {frame.Original.Width}×{frame.Original.Height} "
-                + $"{frame.Original.PixelFormatText}";
-            _lastLiveCaliperName =
-                $"内存卡尺图 · {frame.Caliper.Width}×{frame.Caliper.Height} "
-                + $"{frame.Caliper.PixelFormatText}";
+            _lastLiveRouteMapImage = routeMap;
+            var sourceLabel = string.IsNullOrWhiteSpace(frame.SourceLabel)
+                ? "内存"
+                : frame.SourceLabel;
+            _lastLiveOriginalName = $"{sourceLabel} · 原图 "
+                + $"{frame.Original.Width}×{frame.Original.Height} "
+                + frame.Original.PixelFormatText;
+            _lastLiveCaliperName = $"{sourceLabel} · 检测叠加图 "
+                + $"{frame.Caliper.Width}×{frame.Caliper.Height} "
+                + frame.Caliper.PixelFormatText;
+            _lastLiveRouteMapName = routeMap is null
+                ? "当前输入帧没有总体胶路图"
+                : $"{sourceLabel} · 总体胶路质量图";
             _lastLiveVerdict = frame.Verdict;
             _lastLiveVerdictSubText = subText;
             _lastLiveDefectSummaryText = frame.DefectSummaryText;
@@ -283,8 +326,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             {
                 OriginalImage = original;
                 CaliperImage = caliper;
+                RouteMapImage = routeMap;
                 OriginalName = _lastLiveOriginalName;
                 CaliperName = _lastLiveCaliperName;
+                RouteMapName = _lastLiveRouteMapName;
                 SetDisplayedVerdict(
                     frame.Verdict,
                     subText,
@@ -385,8 +430,12 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(IsHistoryMode));
         OriginalImage = TryLoadImage(record.OriginalPath);
         CaliperImage = TryLoadImage(record.CaliperPath);
+        RouteMapImage = TryLoadImage(record.RouteMapPath);
         OriginalName = record.OriginalSourceName ?? "该记录缺少原图";
         CaliperName = record.CaliperSourceName ?? "该记录缺少卡尺图";
+        RouteMapName = record.RouteMapPath is null
+            ? "该历史记录没有总体胶路图"
+            : "总体胶路质量图";
         SetDisplayedVerdict(
             record.Verdict,
             $"NG 历史记录 · {record.TimeText}",
@@ -407,8 +456,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(IsHistoryMode));
         OriginalImage = _lastLiveOriginalImage;
         CaliperImage = _lastLiveCaliperImage;
+        RouteMapImage = _lastLiveRouteMapImage;
         OriginalName = _lastLiveOriginalName;
         CaliperName = _lastLiveCaliperName;
+        RouteMapName = _lastLiveRouteMapName;
         SetDisplayedVerdict(
             _lastLiveVerdict,
             _lastLiveVerdictSubText,
@@ -519,6 +570,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
             return;
         _disposed = true;
         _receiver.Dispose();
+        Controller.Dispose();
         _operationGate.Dispose();
     }
 }

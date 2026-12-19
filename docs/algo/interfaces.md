@@ -337,3 +337,38 @@ INVALID_MEASUREMENT
 ```
 
 定位失败、空掩膜或有效边缘对比例不足时不得判 OK。
+
+### 8.4 工作台输入控制接口
+
+本地工作台通过两个接口隔离输入源、检测实现和界面：
+
+```csharp
+public interface IInspectionBackend
+{
+    Task<InspectionBackendResult> InspectAsync(
+        InspectionBackendRequest request,
+        string outputRoot,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ICameraImageSource : IAsyncDisposable
+{
+    string DisplayName { get; }
+    bool IsConfigured { get; }
+    Task<CapturedCameraFrame> CaptureAsync(
+        CancellationToken cancellationToken = default);
+}
+```
+
+当前实现：
+
+- `PythonRouteInspectionBackend` 调用 `scripts/inspect_route_frame.py`；
+- 文件夹输入支持 PNG/JPG/BMP/TIFF 列表、单张点击和连续输入；
+- `NotConfiguredCameraImageSource` 明确报告相机 SDK 尚未配置，不报告虚假在线；
+- 单帧结果统一携带 `original`、`caliper/overlay` 和可选 `route_map` 三张内存图；
+- 总体胶路图由理论路线、当前卡尺范围和缺陷 `s_start/s_end` 绘制；
+- NG 历史在存在第三张图时额外保存 `route-map.png`。
+
+当前 Python 后端只接受生成数据集中的局部图，并从同 ID `labels` 和
+`masks/glue` 读取相机变换与真值分割掩膜。任意实拍目录或相机 `MemoryImage`
+必须等真实 `GlueSegmenter` 推理适配完成后才能接入，不能回退为伪造结果。

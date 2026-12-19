@@ -25,6 +25,7 @@ public sealed class HistoryRecord
     public string? CaliperSourceName { get; init; }
     public string? OriginalImageFile { get; init; }
     public string? CaliperImageFile { get; init; }
+    public string? RouteMapImageFile { get; init; }
     public string[] Degradations { get; init; } = [];
 
     [JsonIgnore]
@@ -35,6 +36,9 @@ public sealed class HistoryRecord
 
     [JsonIgnore]
     public string? CaliperPath => ImagePath(CaliperImageFile);
+
+    [JsonIgnore]
+    public string? RouteMapPath => ImagePath(RouteMapImageFile);
 
     [JsonIgnore]
     public string TimeText => ReceivedAt.ToLocalTime().ToString(

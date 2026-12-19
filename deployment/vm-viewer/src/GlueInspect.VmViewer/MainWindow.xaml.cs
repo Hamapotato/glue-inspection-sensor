@@ -26,6 +26,8 @@ public partial class MainWindow : Window
 
     private void FitCaliper_Click(object sender, RoutedEventArgs e) => CaliperViewer.Fit();
 
+    private void FitRouteMap_Click(object sender, RoutedEventArgs e) => RouteMapViewer.Fit();
+
     private void ApplyViewport(ImageViewPane pane, ImageViewport viewport)
     {
         if (pane == ImageViewPane.Original)

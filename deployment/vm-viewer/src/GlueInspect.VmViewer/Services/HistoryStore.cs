@@ -133,11 +133,20 @@ public sealed class HistoryStore(string rootDirectory)
         {
             var originalBitmap = MemoryImageConverter.ToBitmapSource(frame.Original);
             var caliperBitmap = MemoryImageConverter.ToBitmapSource(frame.Caliper);
+            BitmapSource? routeMapBitmap = frame.RouteMap is null
+                ? null
+                : MemoryImageConverter.ToBitmapSource(frame.RouteMap);
             await Task.Run(
                 () =>
                 {
                     SavePng(originalBitmap, Path.Combine(temporaryDirectory, "original.png"));
                     SavePng(caliperBitmap, Path.Combine(temporaryDirectory, "caliper.png"));
+                    if (routeMapBitmap is not null)
+                    {
+                        SavePng(
+                            routeMapBitmap,
+                            Path.Combine(temporaryDirectory, "route-map.png"));
+                    }
                 },
                 cancellationToken);
 
@@ -148,7 +157,9 @@ public sealed class HistoryStore(string rootDirectory)
                 Sequence = sequence,
                 Verdict = frame.Verdict,
                 ReceivedAt = receivedAt,
-                Transport = "memory_frame_v1",
+                Transport = frame.RouteMap is null
+                    ? "memory_frame_v1"
+                    : "memory_frame_v1_route_map",
                 FrameId = frame.FrameId,
                 VmTimestampUnixMs = frame.TimestampUnixMs,
                 FlawCount = frame.FlawCount,
@@ -162,6 +173,9 @@ public sealed class HistoryStore(string rootDirectory)
                 CaliperSourceName = $"memory-caliper-{frame.FrameId}",
                 OriginalImageFile = "original.png",
                 CaliperImageFile = "caliper.png",
+                RouteMapImageFile = routeMapBitmap is null
+                    ? null
+                    : "route-map.png",
                 RecordDirectory = finalDirectory,
             };
 

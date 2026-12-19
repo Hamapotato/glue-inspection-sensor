@@ -7,9 +7,12 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using GlueInspect.VmViewer;
 using GlueInspect.VmViewer.Controls;
 using GlueInspect.VmViewer.Models;
 using GlueInspect.VmViewer.Services;
+using GlueInspect.VmViewer.ViewModels;
 
 var testRoot = Path.Combine(Path.GetTempPath(), $"GlueVmViewerTests-{Guid.NewGuid():N}");
 try
@@ -19,6 +22,7 @@ try
     TestInspectionStatistics();
     await TestMemoryFrameReceiverAsync();
     await TestMemoryFramePersistenceAsync(testRoot);
+    await TestInputControllerAsync(testRoot);
     await TestTcpReceiverAsync();
     await TestTimeMatchingAndHistoryAsync(testRoot);
     await TestClearScopeAsync(testRoot);
@@ -177,6 +181,7 @@ static async Task TestMemoryFrameReceiverAsync()
         "内存帧缺陷类型中文显示错误");
     Assert(parsed.Original.PixelFormatText == "Mono8", "内存帧原图像素格式错误");
     Assert(parsed.Caliper.PixelFormatText == "RGB24", "内存帧卡尺图像素格式错误");
+    Assert(parsed.RouteMap is null, "GIFR v1 不应伪造第三张总体胶路图");
 
     var originalBitmap = MemoryImageConverter.ToBitmapSource(parsed.Original);
     Assert(originalBitmap.Format == PixelFormats.Gray8, "Mono8 未转换为 Gray8");
@@ -296,7 +301,107 @@ static async Task TestMemoryFramePersistenceAsync(string testRoot)
         "NG 卡尺图未保存");
     Assert(File.Exists(Path.Combine(record.RecordDirectory, "record.json")),
         "NG record.json 未保存");
-    Assert(store.LoadAll().Count == 1, "历史中出现了非 NG 内存帧");
+
+    var routeMapFrame = ngFrame with
+    {
+        RouteMap = new MemoryImage(
+            Width: 2,
+            Height: 1,
+            Stride: 6,
+            PixelFormatCode: 2,
+            Pixels: [255, 0, 0, 0, 255, 0]),
+        SourceLabel = "sample.png",
+    };
+    var routeRecord = await store.SaveNgMemoryFrameAsync(routeMapFrame);
+    Assert(routeRecord.Transport == "memory_frame_v1_route_map",
+        "带总体胶路图的本地帧来源标记错误");
+    Assert(
+        File.Exists(Path.Combine(routeRecord.RecordDirectory, "route-map.png")),
+        "NG 总体胶路图未保存");
+    Assert(routeRecord.RouteMapPath is not null,
+        "历史记录未保留总体胶路图路径");
+    Assert(store.LoadAll().Count == 2, "历史中出现了非 NG 内存帧");
+}
+
+static async Task TestInputControllerAsync(string testRoot)
+{
+    var inputFolder = Path.Combine(testRoot, "controller-input", "frames");
+    var fakeOutput = Path.Combine(testRoot, "controller-fake-output");
+    Directory.CreateDirectory(inputFolder);
+    Directory.CreateDirectory(fakeOutput);
+    var firstPath = Path.Combine(inputFolder, "sample-001.png");
+    var secondPath = Path.Combine(inputFolder, "sample-002.png");
+    WriteTestPng(firstPath, Colors.Gray);
+    WriteTestPng(secondPath, Colors.SlateGray);
+    var overlayPath = Path.Combine(fakeOutput, "overlay.png");
+    var routeMapPath = Path.Combine(fakeOutput, "route-map.png");
+    WriteTestPng(overlayPath, Colors.Orange);
+    WriteTestPng(routeMapPath, Colors.SteelBlue);
+
+    var listing = FolderImageCatalog.Open(
+        Path.GetDirectoryName(inputFolder)!);
+    Assert(
+        string.Equals(
+            listing.EffectiveFolder,
+            inputFolder,
+            StringComparison.OrdinalIgnoreCase)
+        && listing.ImagePaths.Count == 2,
+        "文件夹输入源未自动发现 frames 图像");
+
+    var submitted = new List<MemoryFrame>();
+    var fakeBackend = new FakeInspectionBackend(overlayPath, routeMapPath);
+    var options = new ViewerOptions
+    {
+        WorkspaceRoot = WorkspaceLocator.Find(),
+        ControllerOutputFolder = Path.Combine(testRoot, "controller-output"),
+        HistoryFolder = Path.Combine(testRoot, "controller-history"),
+    };
+    using var controller = new InputControllerViewModel(
+        options,
+        fakeBackend,
+        frame =>
+        {
+            submitted.Add(frame);
+            return Task.CompletedTask;
+        });
+    await controller.LoadFolderAsync(inputFolder);
+    Assert(controller.Images.Count == 2, "控制端图片列表数量错误");
+
+    controller.SelectedImage = controller.Images[0];
+    await WaitUntilAsync(
+        () => !controller.IsBusy && submitted.Count >= 1,
+        "单击图片未触发自研后端检测");
+    Assert(fakeBackend.CallCount >= 1, "单击图片未调用检测后端");
+    Assert(
+        submitted[0].RouteMap is not null
+        && submitted[0].SourceLabel == "sample-001.png",
+        "单击检测未提交原图、叠加图和总体胶路图三图帧");
+    Assert(
+        controller.Images[0].Verdict == "NG"
+        && controller.Images[0].ResultText.Contains("BROKEN"),
+        "控制端图片列表未更新检测结果");
+
+    var previousCount = submitted.Count;
+    controller.StartContinuousCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !controller.IsContinuous && submitted.Count >= previousCount + 2,
+        "连续输入未遍历全部图片");
+    Assert(
+        fakeBackend.CallCount >= 3,
+        "连续输入没有逐张调用检测后端");
+
+    var camera = new NotConfiguredCameraImageSource();
+    Assert(!camera.IsConfigured, "未配置相机被错误标记为可用");
+    var cameraRejected = false;
+    try
+    {
+        await camera.CaptureAsync();
+    }
+    catch (NotSupportedException)
+    {
+        cameraRejected = true;
+    }
+    Assert(cameraRejected, "未配置相机未明确拒绝采图");
 }
 
 static MemoryFrame BuildFrame(
@@ -544,8 +649,67 @@ static async Task AppendAfterDelayAsync(FileStream writer)
     await writer.FlushAsync();
 }
 
+static async Task WaitUntilAsync(Func<bool> condition, string message)
+{
+    var deadline = DateTime.UtcNow.AddSeconds(5);
+    while (!condition())
+    {
+        if (DateTime.UtcNow >= deadline)
+            throw new InvalidOperationException(message);
+        await Task.Delay(25);
+    }
+}
+
+static void WriteTestPng(string path, Color color)
+{
+    var pixels = new byte[]
+    {
+        color.B, color.G, color.R,
+        color.B, color.G, color.R,
+        color.B, color.G, color.R,
+        color.B, color.G, color.R,
+    };
+    var bitmap = BitmapSource.Create(
+        2,
+        2,
+        96,
+        96,
+        PixelFormats.Rgb24,
+        null,
+        pixels,
+        6);
+    var encoder = new PngBitmapEncoder();
+    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+    using var stream = File.Create(path);
+    encoder.Save(stream);
+}
+
 static void Assert(bool condition, string message)
 {
     if (!condition)
         throw new InvalidOperationException(message);
+}
+
+sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
+    : IInspectionBackend
+{
+    public string DisplayName => "测试检测后端";
+    public int CallCount { get; private set; }
+
+    public async Task<InspectionBackendResult> InspectAsync(
+        InspectionBackendRequest request,
+        string outputRoot,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        await Task.Delay(15, cancellationToken);
+        return new InspectionBackendResult(
+            "NG",
+            "BROKEN",
+            "测试断胶",
+            1,
+            [4],
+            overlayPath,
+            routeMapPath);
+    }
 }

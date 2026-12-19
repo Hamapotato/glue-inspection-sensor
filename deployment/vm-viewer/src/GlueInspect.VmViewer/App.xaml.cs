@@ -25,6 +25,8 @@ public partial class App : Application
         var window = new MainWindow { DataContext = _viewModel };
 
         await _viewModel.StartAsync();
+        if (!string.IsNullOrWhiteSpace(options.InitialInputFolder))
+            await _viewModel.Controller.LoadFolderAsync(options.InitialInputFolder);
 
         if (options.ScreenshotPath is null)
         {
@@ -35,8 +37,8 @@ public partial class App : Application
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         window.Left = -30000;
         window.Top = 0;
-        window.Width = 1640;
-        window.Height = 980;
+        window.Width = 1880;
+        window.Height = 1000;
         window.Show();
         if (options.PreviewVerdict is { } verdicts)
         {
@@ -93,6 +95,13 @@ public sealed record ViewerOptions
     public string? ScreenshotPath { get; init; }
     public string? PreviewVerdict { get; init; }
     public int ScreenshotDelayMs { get; init; } = 500;
+    public string ControllerOutputFolder { get; init; } =
+        @"D:\GlueVM\controller";
+    public string? WorkspaceRoot { get; init; } =
+        Services.WorkspaceLocator.Find();
+    public string? InitialInputFolder { get; init; }
+    public string PythonExecutable { get; init; } = "py";
+    public string[] PythonPrefixArguments { get; init; } = ["-3"];
 
     public static ViewerOptions Parse(string[] args)
     {
@@ -127,6 +136,12 @@ public sealed record ViewerOptions
             ScreenshotPath = map.GetValueOrDefault("screenshot"),
             PreviewVerdict = map.GetValueOrDefault("verdict"),
             ScreenshotDelayMs = screenshotDelay,
+            ControllerOutputFolder = map.GetValueOrDefault("controller-output")
+                ?? @"D:\GlueVM\controller",
+            WorkspaceRoot = map.GetValueOrDefault("workspace")
+                ?? Services.WorkspaceLocator.Find(),
+            InitialInputFolder = map.GetValueOrDefault("input-folder"),
+            PythonExecutable = map.GetValueOrDefault("python") ?? "py",
         };
     }
 }

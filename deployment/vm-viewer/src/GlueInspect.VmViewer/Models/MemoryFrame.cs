@@ -34,7 +34,9 @@ public sealed record MemoryFrame(
     int FlawCount,
     IReadOnlyList<int> DefectTypes,
     MemoryImage Original,
-    MemoryImage Caliper)
+    MemoryImage Caliper,
+    MemoryImage? RouteMap = null,
+    string? SourceLabel = null)
 {
     public string Verdict => VerdictCode switch
     {

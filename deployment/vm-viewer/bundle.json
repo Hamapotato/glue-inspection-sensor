@@ -1,13 +1,14 @@
 {
   "schema_version": 1,
   "name": "glue-vm-results-viewer",
-  "version": "0.3.0",
-  "status": "memory_receiver_smoke_verified_not_live",
+  "version": "0.5.0",
+  "status": "memory_receiver_and_local_controller_smoke_verified_not_live",
   "platform": "windows",
   "framework": "net10.0-windows",
   "source": "src/GlueInspect.VmViewer",
   "defaults": {
     "history_folder": "D:\\GlueVM\\history",
+    "controller_output_folder": "D:\\GlueVM\\controller",
     "frame_host": "127.0.0.1",
     "frame_port": 5001
   },
@@ -28,7 +29,8 @@
     "record_files": [
       "record.json",
       "original.png",
-      "caliper.png"
+      "caliper.png",
+      "route-map.png (optional)"
     ],
     "atomic_directory_rename": true,
     "clear_removes_ng_history_only": true
@@ -39,6 +41,10 @@
       "GIFR binary frame parsing",
       "fragmented and concatenated TCP frame receive",
       "Mono8 and RGB24 in-memory bitmap conversion",
+      "folder input and selectable thumbnail list",
+      "single and continuous inspection input",
+      "original, overlay and overall route map three-image frame",
+      "camera source contract fails explicitly until SDK adapter is configured",
       "synchronized and independent dual-view zoom and pan",
       "defect type code to Chinese name mapping",
       "OK frame creates zero disk files",
@@ -50,7 +56,9 @@
     "production_acceptance": false
   },
   "limitations": [
-    "The viewer does not execute detection algorithms.",
+    "The VM TCP path only displays external results.",
+    "The local controller invokes the self-developed Python detector; it currently requires generated-dataset truth masks.",
+    "A concrete camera SDK adapter is not implemented yet.",
     "Real VisionMaster continuous-send and reconnect behavior has not been verified.",
     "No production accuracy, cycle-time, or long-duration stability acceptance has been completed.",
     "The default TCP endpoint is local-only and has no authentication or encryption.",
