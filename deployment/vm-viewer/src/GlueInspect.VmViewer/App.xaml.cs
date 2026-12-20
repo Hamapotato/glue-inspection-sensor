@@ -25,8 +25,11 @@ public partial class App : Application
         var window = new MainWindow { DataContext = _viewModel };
 
         await _viewModel.StartAsync();
-        if (!string.IsNullOrWhiteSpace(options.InitialInputFolder))
-            await _viewModel.Controller.LoadFolderAsync(options.InitialInputFolder);
+        var initialInputFolder = options.ResolveInitialInputFolder();
+        if (!string.IsNullOrWhiteSpace(initialInputFolder)
+            && (!string.IsNullOrWhiteSpace(options.InitialInputFolder)
+                || _viewModel.Controller.Images.Count == 0))
+            await _viewModel.Controller.LoadFolderAsync(initialInputFolder);
         if (string.Equals(
                 options.InitialPanel,
                 "camera",
@@ -217,5 +220,27 @@ public sealed record ViewerOptions
             CameraGainDb = cameraGain,
             CameraSdkPath = map.GetValueOrDefault("camera-sdk"),
         };
+    }
+
+    /// <summary>
+    /// 当前工作台默认打开仓库内 BF2 原始 JPG 目录；显式
+    /// --input-folder 仍优先。默认目录不存在时不伪造输入。
+    /// </summary>
+    public string? ResolveInitialInputFolder()
+    {
+        if (!string.IsNullOrWhiteSpace(InitialInputFolder))
+            return InitialInputFolder;
+        var workspace = WorkspaceRoot;
+        if (string.IsNullOrWhiteSpace(workspace))
+            return null;
+        var candidate = Path.GetFullPath(Path.Combine(
+            workspace,
+            "deployment",
+            "visionmaster",
+            "glue_bf2f491_inspection_v2",
+            "dataset",
+            "bf2-f491-real-v2-20261208",
+            "images"));
+        return Directory.Exists(candidate) ? candidate : null;
     }
 }

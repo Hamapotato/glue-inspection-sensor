@@ -30,6 +30,7 @@ from algo.segmentation import MaskSegmenter  # noqa: E402
 
 def make_config() -> dict:
     cfg = load_config()
+    cfg["rpn_locator"]["enabled"] = False
     dataset = cfg["route_local_dataset"]
     dataset["image_size"] = [192, 256]
     dataset["global_image_size"] = [360, 640]

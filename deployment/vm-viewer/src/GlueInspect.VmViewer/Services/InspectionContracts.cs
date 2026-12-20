@@ -17,7 +17,9 @@ public sealed record InspectionBackendResult(
     int FlawCount,
     IReadOnlyList<int> DefectTypes,
     string OverlayPath,
-    string RouteMapPath);
+    string? RouteMapPath,
+    string Diagnostics = "",
+    string? AuxiliaryImagePath = null);
 
 /// <summary>控制端与缺陷检测算法之间的可替换接口。</summary>
 public interface IInspectionBackend

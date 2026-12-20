@@ -21,6 +21,9 @@ try
     TestDefectTypePresentation();
     TestInspectionStatistics();
     await TestBackendSettingsAsync(testRoot);
+    await TestBackendPresetSwitchesAsync(testRoot);
+    await TestPythonBackendSettingsCatalogAsync();
+    await TestPythonCameraBackendAsync(testRoot);
     TestDigitalLineMonitorProtocol();
     await TestCameraMemoryFrameProtocolAsync();
     TestCameraBridgeArguments();
@@ -401,6 +404,421 @@ static async Task TestBackendSettingsAsync(string testRoot)
             Path.GetFullPath(defaultModelPath),
             StringComparison.OrdinalIgnoreCase),
         "旧版空模型路径记录未回落到默认模型");
+
+    await store.SaveAsync(
+        new BackendSettingsSnapshot
+        {
+            SchemaVersion = 1,
+            ModelPath = @"D:\old\bf2_f491_rpn\onnx\rpn.onnx",
+            PoseCorrectionEnabled = true,
+            Values = savedDefaults!.Values,
+        });
+    var migrated = new BackendSettingsViewModel(
+        store,
+        _ => Task.FromResult(schema));
+    await migrated.InitializeAsync();
+    Assert(
+        string.Equals(
+            migrated.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && migrated.Status.Contains(
+            "旧 RPN/VM 模型路径已忽略",
+            StringComparison.Ordinal),
+        "旧版 RPN 路径未迁移到当前 BF2 mask.onnx 默认模型");
+}
+
+static async Task TestBackendPresetSwitchesAsync(string testRoot)
+{
+    var workspace = Path.Combine(testRoot, "preset-workspace");
+    var bf2Folder = ViewerInputPresets.ResolveBf2Folder(workspace)
+        ?? throw new InvalidOperationException("未解析 BF2 预设目录");
+    var syntheticFolder =
+        ViewerInputPresets.ResolveSyntheticSamplesFolder(workspace)
+        ?? throw new InvalidOperationException("未解析自生成样本预设目录");
+    var syntheticModelPath =
+        ViewerInputPresets.ResolveSyntheticMaskModel(workspace)
+        ?? throw new InvalidOperationException("未解析自生成样本模型路径");
+    var generatedFolder =
+        ViewerInputPresets.ResolveGeneratedTestSetFolder(workspace)
+        ?? throw new InvalidOperationException("未解析生成测试集目录");
+    var generatedTemplate =
+        ViewerInputPresets.ResolveGeneratedTestSetTemplate(workspace)
+        ?? throw new InvalidOperationException("未解析生成测试集模板");
+    Directory.CreateDirectory(bf2Folder);
+    WriteTestPng(Path.Combine(bf2Folder, "bf2-001.png"), Colors.Gray);
+    WriteTestPng(Path.Combine(bf2Folder, "bf2-002.png"), Colors.Silver);
+
+    foreach (var route in new[] { "route-mask-01", "route-mask-02" })
+    {
+        var frames = Path.Combine(syntheticFolder, route, "frames");
+        Directory.CreateDirectory(frames);
+        WriteTestPng(
+            Path.Combine(frames, $"{route}-normal.png"),
+            Colors.SteelBlue);
+        WriteTestPng(
+            Path.Combine(frames, $"{route}-break.png"),
+            Colors.DarkOrange);
+    }
+    var overlayFolder = Path.Combine(
+        syntheticFolder,
+        "route-mask-01",
+        "overlays");
+    Directory.CreateDirectory(overlayFolder);
+    WriteTestPng(Path.Combine(overlayFolder, "ignored-overlay.png"), Colors.Red);
+    var generatedFrames = Path.Combine(generatedFolder, "frames");
+    Directory.CreateDirectory(generatedFrames);
+    WriteTestPng(
+        Path.Combine(generatedFrames, "occasional-normal.png"),
+        Colors.SeaGreen);
+    WriteTestPng(
+        Path.Combine(generatedFrames, "occasional-break.png"),
+        Colors.IndianRed);
+    Directory.CreateDirectory(Path.GetDirectoryName(generatedTemplate)!);
+    WriteTestPng(generatedTemplate, Colors.Navy);
+
+    var store = new BackendSettingsStore(
+        Path.Combine(testRoot, "preset-settings", "backend-settings.json"));
+    var defaultModelPath = Path.Combine(
+        testRoot,
+        "preset-models",
+        "bf2-mask.onnx");
+    var customModelPath = Path.Combine(
+        testRoot,
+        "preset-models",
+        "custom-mask.onnx");
+    Directory.CreateDirectory(Path.GetDirectoryName(defaultModelPath)!);
+    await File.WriteAllBytesAsync(defaultModelPath, [1, 2, 3]);
+    await File.WriteAllBytesAsync(customModelPath, [4, 5, 6]);
+    Directory.CreateDirectory(Path.GetDirectoryName(syntheticModelPath)!);
+    await File.WriteAllBytesAsync(syntheticModelPath, [7, 8, 9]);
+    var schema = new BackendSettingsSchema(
+        1,
+        new BackendModelPathDefinition(
+            "segmentation.model_path",
+            "分割模型文件路径",
+            "测试预设模型路径",
+            defaultModelPath),
+        new BackendBooleanSettingDefinition(
+            "route_inspection.pose.enabled",
+            "启用受限刚体位姿修正",
+            "测试位姿开关",
+            true),
+        [
+            new BackendParameterGroupDefinition(
+                "test",
+                "预设测试参数",
+                "测试后台页",
+                [
+                    new BackendParameterDefinition(
+                        "route_inspection.decide.width_low_ratio",
+                        "过窄判定下限比",
+                        "× 标准胶宽",
+                        "测试过窄阈值",
+                        0.75,
+                        0.01,
+                        0.99,
+                        0.01,
+                        3),
+                    new BackendParameterDefinition(
+                        "route_inspection.decide.width_high_ratio",
+                        "过宽判定上限比",
+                        "× 标准胶宽",
+                        "测试过宽阈值",
+                        1.25,
+                        1.01,
+                        10.0,
+                        0.01,
+                        3),
+                ]),
+        ]);
+    var requestedFolders = new List<string>();
+    var requestedTemplates = new List<string?>();
+    var settings = new BackendSettingsViewModel(
+        store,
+        _ => Task.FromResult(schema),
+        workspace,
+        folder =>
+        {
+            requestedFolders.Add(folder);
+            return Task.CompletedTask;
+        },
+        template =>
+        {
+            requestedTemplates.Add(template);
+            return Task.CompletedTask;
+        });
+    await settings.InitializeAsync();
+    settings.ModelPath = customModelPath;
+
+    Assert(
+        settings.SwitchToBf2Command.CanExecute(null)
+        && settings.SwitchToSyntheticSamplesCommand.CanExecute(null)
+        && settings.SwitchToGeneratedTestSetCommand.CanExecute(null),
+        "后台参数页预设命令在目录有效时未启用");
+
+    settings.SwitchToBf2Command.Execute(null);
+    await WaitUntilAsync(
+        () => !settings.IsBusy && requestedFolders.Count == 1,
+        "一键切换到 BF2 超时");
+    var bf2Saved = await store.LoadAsync();
+    Assert(
+        string.Equals(
+            requestedFolders[0],
+            bf2Folder,
+            StringComparison.OrdinalIgnoreCase)
+        && string.Equals(
+            settings.ModelPath,
+            Path.GetFullPath(defaultModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && bf2Saved?.ModelPath == Path.GetFullPath(defaultModelPath)
+        && requestedTemplates.Count == 1
+        && requestedTemplates[0] is null
+        && settings.IsBf2PresetActive
+        && !settings.IsSyntheticPresetActive
+        && !settings.IsGeneratedTestSetPresetActive
+        && settings.ActiveInputPresetText.Contains(
+            "BF2-F491 实拍样本",
+            StringComparison.Ordinal),
+        "BF2 预设未同时切换输入目录并恢复默认掩膜模型");
+
+    settings.ModelPath = customModelPath;
+    settings.SwitchToSyntheticSamplesCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !settings.IsBusy && requestedFolders.Count == 2,
+        "一键切换到自生成样本超时");
+    var syntheticListing = FolderImageCatalog.Open(syntheticFolder);
+    var syntheticSaved = await store.LoadAsync();
+    Assert(
+        string.Equals(
+            requestedFolders[1],
+            syntheticFolder,
+            StringComparison.OrdinalIgnoreCase)
+        && syntheticListing.ImagePaths.Count == 4
+        && syntheticListing.ImagePaths.All(
+            path => path.Contains(
+                $"{Path.DirectorySeparatorChar}frames{Path.DirectorySeparatorChar}",
+                StringComparison.OrdinalIgnoreCase))
+        && string.Equals(
+            syntheticSaved?.ModelPath,
+            Path.GetFullPath(syntheticModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && string.Equals(
+            settings.ModelPath,
+            Path.GetFullPath(syntheticModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && settings.Status.Contains("4 张", StringComparison.Ordinal)
+        && requestedTemplates.Count == 2
+        && requestedTemplates[1] is null
+        && !settings.IsBf2PresetActive
+        && settings.IsSyntheticPresetActive
+        && !settings.IsGeneratedTestSetPresetActive
+        && settings.ActiveInputPresetText.Contains(
+            "自生成胶路样本",
+            StringComparison.Ordinal),
+        "自生成样本预设未汇总路线 frames、排除 overlays 或未切换到专用掩膜模型");
+
+    settings.ModelPath = customModelPath;
+    settings.SwitchToGeneratedTestSetCommand.Execute(null);
+    await WaitUntilAsync(
+        () => !settings.IsBusy && requestedFolders.Count == 3,
+        "一键切换到生成测试集超时");
+    var generatedListing = FolderImageCatalog.Open(generatedFolder);
+    var generatedSaved = await store.LoadAsync();
+    Assert(
+        string.Equals(
+            requestedFolders[2],
+            generatedFolder,
+            StringComparison.OrdinalIgnoreCase)
+        && generatedListing.ImagePaths.Count == 2
+        && generatedListing.ImagePaths.All(
+            path => path.Contains(
+                $"{Path.DirectorySeparatorChar}frames{Path.DirectorySeparatorChar}",
+                StringComparison.OrdinalIgnoreCase))
+        && requestedTemplates.Count == 3
+        && string.Equals(
+            requestedTemplates[2],
+            Path.GetFullPath(generatedTemplate),
+            StringComparison.OrdinalIgnoreCase)
+        && string.Equals(
+            generatedSaved?.ModelPath,
+            Path.GetFullPath(syntheticModelPath),
+            StringComparison.OrdinalIgnoreCase)
+        && !settings.IsBf2PresetActive
+        && !settings.IsSyntheticPresetActive
+        && settings.IsGeneratedTestSetPresetActive
+        && settings.Status.Contains(
+            "总体胶路检测",
+            StringComparison.Ordinal)
+        && settings.ActiveInputPresetText.Contains(
+            "生成测试集",
+            StringComparison.Ordinal),
+        "生成测试集预设未加载 occasional、route 模型和 route-set-01 总体模板");
+
+    settings.TrackActiveInputFolder(Path.Combine(workspace, "custom-input"));
+    Assert(
+        !settings.IsBf2PresetActive
+        && !settings.IsSyntheticPresetActive
+        && !settings.IsGeneratedTestSetPresetActive
+        && settings.ActiveInputPresetText.Contains(
+            "自定义样本文件夹",
+            StringComparison.Ordinal),
+        "自定义样本文件夹错误高亮了内置预设按钮");
+}
+
+static async Task TestPythonCameraBackendAsync(string testRoot)
+{
+    var workspace = Path.Combine(testRoot, "python-camera-backend");
+    var scripts = Path.Combine(workspace, "scripts");
+    Directory.CreateDirectory(scripts);
+    await File.WriteAllTextAsync(
+        Path.Combine(scripts, "inspect_bf2_mask_frame.py"),
+        """
+        import argparse
+        import json
+        import sys
+        from pathlib import Path
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--out", required=True)
+        parser.add_argument("--width", required=True, type=int)
+        parser.add_argument("--height", required=True, type=int)
+        parser.add_argument("--stride", required=True, type=int)
+        parser.add_argument("--pixel-format", required=True)
+        parser.add_argument("--memory-stdin", action="store_true")
+        args, _ = parser.parse_known_args()
+        pixels = sys.stdin.buffer.read()
+        expected = args.height * args.stride
+        if len(pixels) != expected:
+            raise SystemExit(f"byte mismatch: {len(pixels)} != {expected}")
+        output = Path(args.out)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "overlay.png").write_bytes(b"fake-png")
+        (output / "mask.png").write_bytes(b"fake-png")
+        (output / "result.json").write_text(
+            json.dumps(
+                {
+                    "overlay": "overlay.png",
+                    "route_map": None,
+                    "auxiliary_image": "mask.png",
+                    "verdict": "UNKNOWN",
+                    "verdict_code": "MASK_SEGMENTATION_ONLY",
+                    "message": "测试 BF2 掩膜",
+                    "flaw_count": 0,
+                    "defect_types": [],
+                    "diagnostics": f"收到相机内存字节 {len(pixels)}",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        """,
+        Encoding.UTF8);
+
+    var backend = new PythonRouteInspectionBackend(
+        new ViewerOptions
+        {
+            WorkspaceRoot = workspace,
+            PythonExecutable = "py",
+            PythonPrefixArguments = ["-3"],
+        });
+    var result = await backend.InspectAsync(
+        new InspectionBackendRequest(
+            "camera-test",
+            ImagePath: null,
+            CameraImage: new MemoryImage(
+                2,
+                2,
+                3,
+                1,
+                [10, 20, 99, 30, 40, 99])),
+        Path.Combine(testRoot, "python-camera-output"));
+
+    Assert(
+        result.Verdict == "UNKNOWN"
+        && result.VerdictCode == "MASK_SEGMENTATION_ONLY"
+        && result.RouteMapPath is null
+        && result.AuxiliaryImagePath is not null
+        && result.Diagnostics.Contains(
+            "收到相机内存字节 6",
+            StringComparison.Ordinal),
+        "Python 相机内存后端未通过标准输入传递像素或未接收 BF2 掩膜图");
+
+    await File.WriteAllTextAsync(
+        Path.Combine(scripts, "inspect_route_frame.py"),
+        """
+        import argparse
+        import json
+        from pathlib import Path
+
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--image", required=True)
+        parser.add_argument("--out", required=True)
+        parser.add_argument("--template", required=True)
+        args, _ = parser.parse_known_args()
+        output = Path(args.out)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "overlay.png").write_bytes(b"fake-png")
+        (output / "route_map.png").write_bytes(b"fake-png")
+        (output / "result.json").write_text(
+            json.dumps(
+                {
+                    "overlay": "overlay.png",
+                    "route_map": "route_map.png",
+                    "auxiliary_image": None,
+                    "verdict": "OK",
+                    "verdict_code": "OK",
+                    "message": "测试总体胶路",
+                    "flaw_count": 0,
+                    "defect_types": [],
+                    "diagnostics": f"template={args.template}",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        """,
+        Encoding.UTF8);
+    var routeImage = Path.Combine(testRoot, "route-input.png");
+    var routeTemplate = Path.Combine(testRoot, "route-template.png");
+    await File.WriteAllBytesAsync(routeImage, [1, 2, 3]);
+    await File.WriteAllBytesAsync(routeTemplate, [4, 5, 6]);
+    var routeResult = await backend.InspectAsync(
+        new InspectionBackendRequest(
+            "route-test",
+            routeImage,
+            TemplatePath: routeTemplate),
+        Path.Combine(testRoot, "python-route-output"));
+    Assert(
+        routeResult.Verdict == "OK"
+        && routeResult.VerdictCode == "OK"
+        && routeResult.RouteMapPath is not null
+        && routeResult.Diagnostics.Contains(
+            $"template={routeTemplate}",
+            StringComparison.Ordinal),
+        "Python 后端未按模板路径选择总体胶路检测程序或未传递模板");
+}
+
+static async Task TestPythonBackendSettingsCatalogAsync()
+{
+    var workspace = WorkspaceLocator.Find()
+        ?? throw new InvalidOperationException("未定位仓库根目录");
+    var catalog = new PythonBackendSettingsCatalog(
+        new ViewerOptions
+        {
+            WorkspaceRoot = workspace,
+            PythonExecutable = "py",
+            PythonPrefixArguments = ["-3"],
+        });
+    var schema = await catalog.LoadAsync();
+
+    Assert(
+        schema.ModelPath.Label == "BF2 胶条像素分割模型（ONNX）文件路径"
+        && schema.ModelPath.DefaultValue?.EndsWith(
+            @"\onnx\mask.onnx",
+            StringComparison.OrdinalIgnoreCase) == true
+        && schema.Groups.Any(group => group.Id == "rpn_locator"),
+        "Python 后台参数 schema 未正确返回 BF2 掩膜模型路径或 RPN 参数组");
 }
 
 static async Task TestCameraMemoryFrameProtocolAsync()
@@ -766,8 +1184,33 @@ static async Task TestInputControllerAsync(string testRoot)
             Path.GetFullPath(routeMapPath),
             StringComparison.OrdinalIgnoreCase),
         "总体模板选择接口未保存模板图片路径");
-    await controller.LoadFolderAsync(inputFolder);
-    Assert(controller.Images.Count == 2, "控制端图片列表数量错误");
+    var datasetRoot = Path.GetDirectoryName(inputFolder)!;
+    WriteTestPng(
+        Path.Combine(datasetRoot, "preview_overview.png"),
+        Colors.Aquamarine);
+    await controller.LoadFolderAsync(datasetRoot);
+    Assert(
+        controller.Images.Count == 2
+        && controller.Images.All(
+            item => string.Equals(
+                Path.GetDirectoryName(item.FullPath),
+                Path.GetFullPath(inputFolder),
+                StringComparison.OrdinalIgnoreCase))
+        && string.Equals(
+            controller.FolderPath,
+            Path.GetFullPath(datasetRoot),
+            StringComparison.OrdinalIgnoreCase)
+        && controller.FolderSummary.Contains(
+            "frames",
+            StringComparison.OrdinalIgnoreCase)
+        && controller.HasTemplate
+        && controller.SelectedResult.Contains(
+            "总体胶路检测",
+            StringComparison.Ordinal)
+        && controller.TemplateName.Contains(
+            "route-map.png",
+            StringComparison.OrdinalIgnoreCase),
+        "控制端未保留样本集根目录、从 frames 读取图像或显示已选总体模板");
 
     using (var restoredController = new InputControllerViewModel(
                options,
@@ -784,10 +1227,10 @@ static async Task TestInputControllerAsync(string testRoot)
                 StringComparison.OrdinalIgnoreCase)
             && string.Equals(
                 restoredController.FolderPath,
-                Path.GetFullPath(inputFolder),
+                Path.GetFullPath(datasetRoot),
                 StringComparison.OrdinalIgnoreCase)
             && restoredController.Images.Count == 2,
-            "应用重启后未恢复上次总体模板和样本文件夹");
+            "应用重启后未恢复上次有效的总体模板和图像文件夹");
     }
 
     controller.SelectedImage = controller.Images[0];
@@ -800,11 +1243,11 @@ static async Task TestInputControllerAsync(string testRoot)
             fakeBackend.LastRequest?.TemplatePath,
             Path.GetFullPath(routeMapPath),
             StringComparison.OrdinalIgnoreCase),
-        "检测请求未携带界面选择的总体模板路径");
+        "检测请求未携带当前已选总体模板路径");
     Assert(
         submitted[0].RouteMap is not null
         && submitted[0].SourceLabel == "sample-001.png",
-        "单击检测未提交原图、叠加图和总体胶路图三图帧");
+        "单击检测未提交原图、识别叠加图和胶条掩膜三图帧");
     Assert(
         controller.Images[0].Verdict == "NG"
         && controller.Images[0].ResultText.Contains("BROKEN"),
@@ -1185,6 +1628,8 @@ sealed class FakeInspectionBackend(string overlayPath, string routeMapPath)
             1,
             [4],
             overlayPath,
+            null,
+            "",
             routeMapPath);
     }
 }

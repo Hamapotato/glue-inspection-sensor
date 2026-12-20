@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "architecture": "mobilenet_v3_small_unet",
+  "task": "glue_strip_pixel_segmentation",
+  "source": "synthetic",
+  "acceptance_eligible": false,
+  "inference_mode": "sliding_window",
+  "input": {
+    "name": "image",
+    "shape": [
+      1,
+      1,
+      512,
+      512
+    ],
+    "dtype": "float32",
+    "range": [
+      0.0,
+      1.0
+    ],
+    "layout": "NCHW"
+  },
+  "output": {
+    "name": "mask_probability",
+    "shape": [
+      1,
+      1,
+      512,
+      512
+    ],
+    "dtype": "float32",
+    "range": [
+      0.0,
+      1.0
+    ]
+  },
+  "window_size": 512,
+  "window_stride": 384,
+  "recommended_threshold": 0.7,
+  "onnx_max_abs_diff": 0.0005096197128295898,
+  "onnx_max_abs_diff_limit": 0.001
+}

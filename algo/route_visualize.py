@@ -7,6 +7,7 @@ import numpy as np
 
 from .edge_pair import RouteInspectionResult
 from .route_model import RouteTemplate
+from .rpn import RpnLocatorResult
 
 
 def draw_route_inspection(
@@ -116,6 +117,229 @@ def draw_route_inspection(
             0.55,
             color,
             1,
+            cv2.LINE_AA,
+        )
+    return canvas
+
+
+def draw_rpn_rois(
+    image: np.ndarray,
+    result: RpnLocatorResult,
+    *,
+    status_lines: tuple[str, ...] = (),
+) -> np.ndarray:
+    """在原图或已有叠加图上标出 RPN 胶条候选框。"""
+
+    canvas = (
+        cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        if image.ndim == 2
+        else image.copy()
+    )
+    palette = (
+        (0, 255, 255),
+        (255, 255, 0),
+        (0, 200, 255),
+        (255, 180, 0),
+    )
+    for index, box in enumerate(result.boxes):
+        color = palette[index % len(palette)]
+        first = (int(round(box.x1)), int(round(box.y1)))
+        second = (int(round(box.x2)), int(round(box.y2)))
+        cv2.rectangle(canvas, first, second, color, 2, cv2.LINE_AA)
+        label = f"RPN ROI {index + 1}  score={box.score:.3f}"
+        text_origin = (
+            max(4, first[0] + 4),
+            min(canvas.shape[0] - 8, max(18, first[1] + 22)),
+        )
+        cv2.putText(
+            canvas,
+            label,
+            text_origin,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (0, 0, 0),
+            3,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            label,
+            text_origin,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            color,
+            1,
+            cv2.LINE_AA,
+        )
+    if status_lines:
+        panel_width = min(
+            canvas.shape[1] - 16,
+            max(360, max(len(line) for line in status_lines) * 10 + 36),
+        )
+        panel_height = 18 + len(status_lines) * 24
+        cv2.rectangle(
+            canvas,
+            (8, 8),
+            (8 + panel_width, 8 + panel_height),
+            (18, 24, 31),
+            -1,
+        )
+        for row, line in enumerate(status_lines):
+            cv2.putText(
+                canvas,
+                line,
+                (18, 31 + row * 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (235, 240, 245),
+                1,
+                cv2.LINE_AA,
+            )
+    return canvas
+
+
+def draw_bf2_mask_inference(
+    image: np.ndarray,
+    mask: np.ndarray,
+    rpn_result: RpnLocatorResult,
+    *,
+    status_lines: tuple[str, ...] = (),
+) -> np.ndarray:
+    """在原图上显示 BF2 胶条概率掩膜、轮廓和 RPN RoI。"""
+
+    canvas = (
+        cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        if image.ndim == 2
+        else image.copy()
+    )
+    mask_array = np.asarray(mask)
+    if mask_array.shape[:2] != canvas.shape[:2]:
+        raise ValueError("BF2 掩膜尺寸与输入原图不一致")
+    foreground = mask_array > 0
+    if np.any(foreground):
+        tinted = canvas.copy()
+        tinted[foreground] = (0, 210, 90)
+        canvas = cv2.addWeighted(tinted, 0.42, canvas, 0.58, 0.0)
+        contours, _hierarchy = cv2.findContours(
+            foreground.astype(np.uint8) * 255,
+            cv2.RETR_EXTERNAL,
+            cv2.CHAIN_APPROX_SIMPLE,
+        )
+        cv2.drawContours(
+            canvas,
+            contours,
+            -1,
+            (0, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+
+    for index, box in enumerate(rpn_result.boxes):
+        first = (int(round(box.x1)), int(round(box.y1)))
+        second = (int(round(box.x2)), int(round(box.y2)))
+        cv2.rectangle(canvas, first, second, (255, 210, 0), 2, cv2.LINE_AA)
+        label = f"ROI {index + 1}  score={box.score:.3f}"
+        text_origin = (
+            max(4, first[0] + 4),
+            min(canvas.shape[0] - 8, max(18, first[1] + 22)),
+        )
+        cv2.putText(
+            canvas,
+            label,
+            text_origin,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.52,
+            (0, 0, 0),
+            3,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            canvas,
+            label,
+            text_origin,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.52,
+            (255, 220, 30),
+            1,
+            cv2.LINE_AA,
+        )
+
+    if status_lines:
+        panel_width = min(
+            canvas.shape[1] - 16,
+            max(420, max(len(line) for line in status_lines) * 9 + 36),
+        )
+        panel_height = 18 + len(status_lines) * 24
+        cv2.rectangle(
+            canvas,
+            (8, 8),
+            (8 + panel_width, 8 + panel_height),
+            (18, 24, 31),
+            -1,
+        )
+        for row, line in enumerate(status_lines):
+            cv2.putText(
+                canvas,
+                line,
+                (18, 31 + row * 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (235, 240, 245),
+                1,
+                cv2.LINE_AA,
+            )
+    return canvas
+
+
+def draw_rpn_route_map(
+    route: RouteTemplate,
+    reference_image: np.ndarray,
+    result: RpnLocatorResult,
+) -> np.ndarray:
+    """在没有像素分割掩膜时显示理论胶路与 RPN 定位状态。"""
+
+    canvas = (
+        cv2.cvtColor(reference_image, cv2.COLOR_GRAY2BGR)
+        if reference_image.ndim == 2
+        else reference_image.copy()
+    )
+    standard = np.round(route.centers()).astype(np.int32).reshape(-1, 1, 2)
+    cv2.polylines(
+        canvas,
+        [standard],
+        False,
+        (86, 112, 132),
+        5,
+        cv2.LINE_AA,
+    )
+    lines = [
+        f"{route.route_id}  RPN_ROI_ONLY / UNKNOWN",
+        f"RPN RoI count={len(result.boxes)}",
+        "precise pixel mask unavailable; no OK/NG inferred",
+    ]
+    if result.boxes:
+        top = result.boxes[0]
+        lines.append(
+            f"top score={top.score:.3f}  "
+            f"box=({top.x1:.1f},{top.y1:.1f})-({top.x2:.1f},{top.y2:.1f})"
+        )
+    panel_height = 16 + len(lines) * 30
+    cv2.rectangle(
+        canvas,
+        (12, 12),
+        (760, panel_height),
+        (18, 24, 31),
+        -1,
+    )
+    for row, text in enumerate(lines):
+        cv2.putText(
+            canvas,
+            text,
+            (24, 38 + row * 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.68,
+            (235, 240, 245),
+            2,
             cv2.LINE_AA,
         )
     return canvas

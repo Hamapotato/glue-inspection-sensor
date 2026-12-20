@@ -13,7 +13,7 @@ namespace GlueInspect.VmViewer.ViewModels;
 
 /// <summary>
 /// 本地图像检测工作台。
-/// 模板、样本文件夹和自研后端都在进程内编排，默认不启动 TCP 监听。
+/// BF2 图片文件夹、掩膜后端和相机帧都在进程内编排，默认不启动 TCP 监听。
 /// </summary>
 public sealed class MemoryMainViewModel : ObservableObject, IDisposable
 {
@@ -34,10 +34,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private BitmapSource? _lastLiveRouteMapImage;
     private string _originalName = "等待本地样本原图";
     private string _caliperName = "等待检测叠加图";
-    private string _routeMapName = "等待总体胶路图";
+    private string _routeMapName = "等待胶条识别掩膜";
     private string _lastLiveOriginalName = "等待本地样本原图";
     private string _lastLiveCaliperName = "等待检测叠加图";
-    private string _lastLiveRouteMapName = "等待总体胶路图";
+    private string _lastLiveRouteMapName = "等待胶条识别掩膜";
     private string _verdictText = "待判定";
     private string _verdictSubText = "等待选择本地样本";
     private string _defectSummaryText = "等待缺陷明细";
@@ -48,7 +48,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     private string _lastUpdate = "—";
     private int _frameCount;
     private string _historyCount = "0";
-    private string _status = "等待选择总体模板和样本文件夹";
+    private string _status = "等待选择图像文件夹";
     private string _lastLiveVerdict = "待判定";
     private string _lastLiveVerdictSubText = "等待选择本地样本";
     private string _lastLiveDefectSummaryText = "等待缺陷明细";
@@ -70,15 +70,21 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         _inspectionBackend = new PythonRouteInspectionBackend(
             options,
             _backendSettingsStore);
-        BackendSettings = new BackendSettingsViewModel(
-            _backendSettingsStore,
-            new PythonBackendSettingsCatalog(options).LoadAsync);
         Controller = new InputControllerViewModel(
             options,
             _inspectionBackend,
             SubmitFrameAsync,
             clearApprovedWorkpiece: ClearApprovedWorkpieceAsync,
             industrialPcSignal: new ReservedIndustrialPcSignalSender());
+        BackendSettings = new BackendSettingsViewModel(
+            _backendSettingsStore,
+            new PythonBackendSettingsCatalog(options).LoadAsync,
+            options.WorkspaceRoot,
+            folder => Controller.LoadFolderAsync(folder),
+            template => string.IsNullOrWhiteSpace(template)
+                ? Controller.ClearTemplateAsync()
+                : Controller.LoadTemplateAsync(template));
+        Controller.FolderLoaded += BackendSettings.TrackActiveInputFolder;
         _cameraInspectionQueue = Channel.CreateBounded<CapturedCameraFrame>(
             new BoundedChannelOptions(2)
             {
@@ -260,7 +266,7 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
     public bool IsHistoryMode => _historyMode;
 
     public string InputModeDetail =>
-        "TCP 监听未启用 · 文件夹 / 相机控制 / 自研检测";
+        "TCP 监听未启用 · BF2 文件夹 / 相机控制 / 掩膜识别";
 
     public async Task StartAsync()
     {
@@ -312,15 +318,16 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
                         new InspectionBackendRequest(
                             frame.FrameName,
                             ImagePath: null,
-                            CameraImage: frame.Image,
-                            TemplatePath:
-                            Controller.TemplateSelectionPath),
+                            CameraImage: frame.Image),
                         _options.ControllerOutputFolder,
                         _lifetimeCancellation.Token);
                     var overlay = MemoryImageFileLoader.Load(
                         result.OverlayPath);
-                    var routeMap = MemoryImageFileLoader.Load(
-                        result.RouteMapPath);
+                    var auxiliaryPath =
+                        result.AuxiliaryImagePath ?? result.RouteMapPath;
+                    var routeMap = string.IsNullOrWhiteSpace(auxiliaryPath)
+                        ? null
+                        : MemoryImageFileLoader.Load(auxiliaryPath);
                     await ProcessFrameOnUiThreadAsync(
                         new MemoryFrame(
                             unchecked((ulong)Interlocked.Increment(
@@ -380,7 +387,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
                     $"{sourceLabel} · {image.Width}×{image.Height} "
                     + image.PixelFormatText;
                 _lastLiveCaliperName = "电脑控制预览不执行检测";
-                _lastLiveRouteMapName = "电脑控制预览没有总体胶路图";
+                _lastLiveRouteMapName =
+                    "电脑控制预览不执行识别，没有胶条掩膜";
                 _lastLiveVerdict = "UNKNOWN";
                 _lastLiveVerdictSubText =
                     $"电脑控制实时预览 · {localTime:HH:mm:ss.fff}";
@@ -452,10 +460,10 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
                     $"工控机触发 · {frame.Image.Width}×{frame.Image.Height} "
                     + frame.Image.PixelFormatText;
                 _lastLiveCaliperName = "真实相机检测叠加图尚未接入";
-                _lastLiveRouteMapName = "当前帧没有总体胶路图";
+                _lastLiveRouteMapName = "当前相机帧没有胶条识别掩膜";
                 _lastLiveVerdict = "UNKNOWN";
                 _lastLiveVerdictSubText =
-                    $"内存帧 · {localTime:HH:mm:ss.fff} · 待接入实拍分割";
+                    $"内存帧 · {localTime:HH:mm:ss.fff} · BF2 掩膜识别失败";
                 _lastLiveDefectSummaryText = detail;
                 _lastLiveVerdictBrush = VerdictBrushFor("UNKNOWN");
                 FrameCount++;
@@ -570,8 +578,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
                 + $"{frame.Caliper.Width}×{frame.Caliper.Height} "
                 + frame.Caliper.PixelFormatText;
             _lastLiveRouteMapName = routeMap is null
-                ? "当前输入帧没有总体胶路图"
-                : $"{sourceLabel} · 总体胶路质量图";
+                ? "当前输入帧没有胶条识别掩膜"
+                : $"{sourceLabel} · 胶条识别掩膜";
             _lastLiveVerdict = frame.Verdict;
             _lastLiveVerdictSubText = subText;
             _lastLiveDefectSummaryText = frame.DefectSummaryText;
@@ -756,8 +764,8 @@ public sealed class MemoryMainViewModel : ObservableObject, IDisposable
         OriginalName = record.OriginalSourceName ?? "该记录缺少原图";
         CaliperName = record.CaliperSourceName ?? "该记录缺少卡尺图";
         RouteMapName = record.RouteMapPath is null
-            ? "该历史记录没有总体胶路图"
-            : "总体胶路质量图";
+            ? "该历史记录没有胶条识别掩膜"
+            : "胶条识别掩膜";
         SetDisplayedVerdict(
             record.Verdict,
             $"NG 历史记录 · {record.TimeText}",

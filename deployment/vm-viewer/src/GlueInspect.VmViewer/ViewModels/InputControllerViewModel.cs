@@ -8,8 +8,8 @@ using Microsoft.Win32;
 namespace GlueInspect.VmViewer.ViewModels;
 
 /// <summary>
-/// 输入控制端：扫描文件夹、选择单张、连续送入自研后端并刷新前端结果。
-/// 相机只通过 ICameraImageSource 接口接入，当前不伪造已连接状态。
+/// 输入控制端：扫描图片文件夹、选择单张、连续送入掩膜后端并刷新结果。
+/// 当前模式不选择或不携带总体模板，也不把像素识别结果伪装成 OK/NG。
 /// </summary>
 public sealed class InputControllerViewModel : ObservableObject, IDisposable
 {
@@ -26,11 +26,11 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     private SampleImageItem? _selectedImage;
     private string _folderPath = "尚未选择图像文件夹";
     private string _folderSummary = "打开包含 PNG/JPG 等图像的目录";
-    private string _templatePath = "尚未选择总体模板";
-    private string _templateName = "未选择模板";
-    private string _templateStatus = "可先选择模板图片，再选择样本文件夹";
+    private string _templatePath = "胶条识别测试不加载总体模板";
+    private string _templateName = "当前模式不使用模板";
+    private string _templateStatus = "只测试胶条像素识别";
     private string? _templateSelectionPath;
-    private string _status = "等待选择输入文件夹";
+    private string _status = "等待选择图像文件夹";
     private string _selectedResult = "选择一张图片开始检测";
     private string _progressText = "0 / 0";
     private bool _isBusy;
@@ -99,6 +99,7 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<SampleImageItem> Images { get; } = [];
+    public event Action<string>? FolderLoaded;
 
     public RelayCommand SelectTemplateCommand { get; }
     public RelayCommand OpenFolderCommand { get; }
@@ -119,10 +120,11 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         "海康 USB3 相机由「相机控制」页独立启动和管理";
     public string CameraContractText =>
         "电脑控制的连续画面只更新原图预览；工控机 Line2 触发帧以 "
-        + "MemoryImage 进入检测队列。当前实拍分割推理仍待接入。";
+        + "MemoryImage 进入检测队列并执行当前胶条掩膜识别；"
+        + "当前只显示像素识别结果，不输出缺陷 OK/NG。";
     public string BackendContractText =>
         "IInspectionBackend 接收磁盘图像或相机内存图像，返回判定、"
-        + "叠加图和总体胶路图，不把算法类型写死在界面。";
+        + "胶条掩膜图和模型诊断；当前识别模式不使用总体模板。";
 
     public SampleImageItem? SelectedImage
     {
@@ -306,7 +308,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             _suppressSelection = false;
         }
 
-        FolderPath = listing.EffectiveFolder;
+        // 界面保留用户选择的样本集根目录；子目录 frames 只作为实际图像来源。
+        FolderPath = listing.RequestedFolder;
         FolderSummary = $"{Images.Count} 张可检测图像"
             + (string.Equals(
                 listing.RequestedFolder,
@@ -317,16 +320,19 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         ProgressText = $"0 / {Images.Count}";
         SelectedResult = Images.Count == 0
             ? "文件夹中没有支持的图像"
-            : "点击任意图片送入自研缺陷检测系统";
+            : HasTemplate
+                ? "点击任意图片执行总体胶路检测"
+                : "点击任意图片执行胶条像素识别";
         Status = Images.Count == 0
             ? "文件夹扫描完成，但没有可检测图像"
             : $"已加载 {Images.Count} 张图片，等待点击输入";
         RefreshCommands();
+        FolderLoaded?.Invoke(FolderPath);
         await PersistSelectionsBestEffortAsync();
     }
 
     /// <summary>
-    /// 恢复本机上次选择的模板和样本文件夹；失效路径会被忽略并明确报告。
+    /// 恢复本机上次选择的图像文件夹和有效总体模板。
     /// </summary>
     public async Task RestoreLastSelectionsAsync()
     {
@@ -341,26 +347,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var restoredTemplate = false;
         var restoredFolder = false;
-        var templateProblem = false;
         var folderProblem = false;
-
-        if (!string.IsNullOrWhiteSpace(snapshot.TemplatePath))
-        {
-            try
-            {
-                ApplyTemplateSelection(
-                    snapshot.TemplatePath,
-                    restored: true);
-                restoredTemplate = true;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                templateProblem = true;
-                TemplateStatus = $"上次模板路径不可用：{ex.Message}";
-            }
-        }
 
         if (!string.IsNullOrWhiteSpace(snapshot.FolderPath))
         {
@@ -378,22 +366,34 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
             }
         }
 
-        if (restoredTemplate || restoredFolder)
+        var restoredTemplate = false;
+        var templateProblem = false;
+        if (!string.IsNullOrWhiteSpace(snapshot.TemplatePath))
         {
-            Status = (restoredTemplate, restoredFolder) switch
+            try
             {
-                (true, true) => "已恢复上次总体模板和样本文件夹",
-                (true, false) => templateProblem
-                    ? "已恢复上次总体模板；上次样本文件夹不可用"
-                    : "已恢复上次总体模板",
-                _ => folderProblem
-                    ? "已恢复上次样本文件夹；上次总体模板不可用"
-                    : "已恢复上次样本文件夹",
-            };
+                await LoadTemplateAsync(snapshot.TemplatePath);
+                restoredTemplate = true;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                templateProblem = true;
+                await ClearTemplateAsync();
+                Status = $"上次总体模板不可用：{ex.Message}";
+            }
         }
-        else if (templateProblem || folderProblem)
+
+        if (restoredFolder)
         {
-            Status = "上次输入的模板或样本文件夹已不可用，请重新选择";
+            Status = restoredTemplate
+                ? "已恢复上次图像文件夹和总体模板"
+                : templateProblem
+                    ? Status
+                    : "已恢复上次图像文件夹";
+        }
+        else if (folderProblem)
+        {
+            Status = "上次图像文件夹已不可用，请重新选择";
         }
 
         // 用当前仍然有效的路径覆盖失效旧值，避免每次启动重复报同一错误。
@@ -407,6 +407,20 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     {
         var fullPath = Path.GetFullPath(imagePath);
         ApplyTemplateSelection(fullPath, restored: false);
+        return PersistSelectionsBestEffortAsync();
+    }
+
+    /// <summary>切回无模板识别模式并清除已选总体模板。</summary>
+    public Task ClearTemplateAsync()
+    {
+        _templateSelectionPath = null;
+        TemplatePath = "胶条识别测试不加载总体模板";
+        TemplateName = "当前模式不使用模板";
+        TemplateStatus = "只测试胶条像素识别";
+        if (SelectedImage is null && Images.Count > 0)
+            SelectedResult = "点击任意图片执行胶条像素识别";
+        RaisePropertyChanged(nameof(HasTemplate));
+        RefreshCommands();
         return PersistSelectionsBestEffortAsync();
     }
 
@@ -425,6 +439,8 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
         TemplateStatus = restored
             ? "已恢复上次选择；检测时会与样本 route.json 校验"
             : "已选择；检测时会与样本 route.json 校验，路线不一致将拒绝运行";
+        if (SelectedImage is null && Images.Count > 0)
+            SelectedResult = "点击任意图片执行总体胶路检测";
         RaisePropertyChanged(nameof(HasTemplate));
         RefreshCommands();
     }
@@ -433,9 +449,9 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
     {
         var snapshot = new InputSelectionSnapshot(
             !string.IsNullOrWhiteSpace(_templateSelectionPath)
-                && File.Exists(_templateSelectionPath)
-                    ? _templateSelectionPath
-                    : null,
+            && File.Exists(_templateSelectionPath)
+                ? Path.GetFullPath(_templateSelectionPath)
+                : null,
             Directory.Exists(FolderPath)
                 ? Path.GetFullPath(FolderPath)
                 : null);
@@ -540,7 +556,12 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
                 cancellationToken);
             var original = MemoryImageFileLoader.Load(item.FullPath);
             var overlay = MemoryImageFileLoader.Load(result.OverlayPath);
-            var routeMap = MemoryImageFileLoader.Load(result.RouteMapPath);
+            var auxiliaryPath =
+                result.AuxiliaryImagePath ?? result.RouteMapPath;
+            if (string.IsNullOrWhiteSpace(auxiliaryPath))
+                throw new InvalidDataException(
+                    "胶条识别结果缺少掩膜图。");
+            var routeMap = MemoryImageFileLoader.Load(auxiliaryPath);
             var frameId = unchecked(
                 (1UL << 63)
                 + (ulong)Interlocked.Increment(ref _localFrameSequence));
@@ -560,11 +581,17 @@ public sealed class InputControllerViewModel : ObservableObject, IDisposable
                 $"{item.FileName} · {result.Verdict} / {result.VerdictCode}"
                 + (string.IsNullOrWhiteSpace(result.Message)
                     ? ""
-                    : $" · {result.Message}");
+                    : $" · {result.Message}")
+                + (string.IsNullOrWhiteSpace(result.Diagnostics)
+                    ? ""
+                    : $" · {result.Diagnostics}");
             Status =
                 $"检测完成：{item.FileName} · {result.Verdict} / "
                 + result.VerdictCode
-                + " · 原图、叠加图和总体胶路图已送入前端";
+                + " · 原图、识别叠加图和胶条掩膜已送入前端"
+                + (string.IsNullOrWhiteSpace(result.Diagnostics)
+                    ? ""
+                    : $" · {result.Diagnostics}");
             ProgressText = $"{item.Order} / {Images.Count}";
         }
         catch (OperationCanceledException)

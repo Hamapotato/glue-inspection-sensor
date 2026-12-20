@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "model_id": "bf2_f491_rpn_320_w32_e120_seed0",
+  "task": "glue_strip_roi_localization",
+  "output_type": "bounding_boxes",
+  "pixel_mask_output": false,
+  "training_config": "feat/host-app:configs/experiments/bf2-f491-rpn.yaml",
+  "input": {
+    "name": "image",
+    "shape": ["batch", 1, 320, 320],
+    "dtype": "float32",
+    "normalization": "uint8 / 255.0",
+    "letterbox_fill": 114
+  },
+  "outputs": {
+    "cls": ["batch", 3600],
+    "reg": ["batch", 3600, 4]
+  },
+  "deployment": {
+    "windows_frontend": "onnx/rpn.onnx",
+    "rk3588_recommended": "rknn/rpn-fp16.rknn",
+    "rk3588_comparison_only": "rknn/rpn-int8.rknn"
+  },
+  "local_directory": "outputs/models/rpn/bf2_f491_rpn_320_w32_e120_seed0",
+  "source_note": "用户于 2026-12 提供的本地迁移文件；原始文件名记录在 files[].source_name",
+  "retrieved_at": "2026-12-19",
+  "files": [
+    {
+      "path": "onnx/rpn.onnx",
+      "source_name": "rpn(1).onnx",
+      "bytes": 3963116,
+      "sha256": "328c4d7510ffb617361b3868b47645ff8aea6dd36b15b94b3460c38206130323"
+    },
+    {
+      "path": "onnx/rpn-static.onnx",
+      "source_name": "rpn-static(1).onnx",
+      "bytes": 3963020,
+      "sha256": "c2ada0cbbc43ee3e983599be3e3084a5e881f343a8e403e27e5677c4a7198023"
+    },
+    {
+      "path": "rknn/rpn-fp16.rknn",
+      "source_name": "rpn-fp16(1).rknn",
+      "bytes": 2108049,
+      "sha256": "62811f20210c3915b27ced5fdec0f5c23b04fd7af07503ad30562c2f73f58bba"
+    },
+    {
+      "path": "rknn/rpn-int8.rknn",
+      "source_name": "rpn-int8(1).rknn",
+      "bytes": 1110840,
+      "sha256": "a5039f1c3a74f305f57363219828b58dc103349be8fb3ad6b303b6fa718fe031"
+    }
+  ],
+  "not_supplied": [
+    "best.pt"
+  ]
+}

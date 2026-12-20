@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 
 namespace GlueInspect.VmViewer.Services;
@@ -38,6 +39,8 @@ public sealed class PythonBackendSettingsCatalog(ViewerOptions options)
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
         foreach (var argument in options.PythonPrefixArguments)
             startInfo.ArgumentList.Add(argument);

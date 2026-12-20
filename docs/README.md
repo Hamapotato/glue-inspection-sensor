@@ -26,6 +26,9 @@
 | [总体胶路与自研边缘对检测方案](algo/route-edge-pair-inspection-plan.md) | 脱离 VM 的理论胶路、百分比选段、动态卡尺、边缘对模型和局部拍摄数据方案 |
 | [自研总体胶路边缘对检测实现与使用](algo/route-edge-pair-inspection.md) | 已实现的数据生成、理论卡尺、边缘对、受限位姿、合成评测和当前边界 |
 | [总体胶路三套三档合成样本集](algo/route-sample-sets.md) | 三套独立模板、三档缺陷密度、位置覆盖、界面选择和模板路线校验 |
+| [BF2-F491 RPN 胶条 RoI 定位接入](algo/rpn-locator-integration.md) | ONNX/RKNN 权重清单、Windows 前端调用、参数、相机内存帧和“不是像素掩膜”的边界 |
+| [BF2-F491 胶条掩膜识别测试模式](algo/bf2-mask-recognition-mode.md) | 当前默认无模板链路：RPN RoI、512 裁剪、`mask.onnx`、二值掩膜和 UNKNOWN 边界 |
+| [自生成总体胶路掩膜模型训练](algo/route-mask-model-training.md) | 360 张合成图、80/20 划分、MobileNetV3-Small U-Net、滑窗推理和冻结测试结果 |
 | [相机电脑控制与工控机触发方案](algo/camera-control-modes-plan.md) | WPF 电脑软件触发、连续取景、工控机 Line2 外部触发、内存帧队列和硬件验收边界 |
 | [旋转扫描矩形量测](algo/scanline-measurement.md) | 沿胶条方向生成扫描窗、左右边缘点、中心曲线、断胶/宽度/弯曲判定 |
 
@@ -33,8 +36,11 @@
 
 | 文档 | 内容 |
 |---|---|
+| [本地模型资产索引](../deployment/models/README.md) | RPN 胶条 RoI 与新增 BF2-F491 像素掩膜模型的规范名称、用途、输入输出和本地路径 |
 | [M06 首轮部署包](../deployment/visionmaster/glue_m06_inspection_v1/README.md) | 正式命名且含内存帧接线的 VM 方案、VM 440 CPU 模型、M06 配套验证集和当前事实边界 |
 | [BF2-F491 V2 资产包](../deployment/visionmaster/glue_bf2f491_inspection_v2/README.md) | 当前实际 VM 方案、V2 Nvidia 分割模型、真实图像数据集、哈希和本地资产边界 |
+| [BF2-F491 胶条像素分割模型](../deployment/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/README.md) | 当前默认 `mask.onnx` 的输入输出、推荐阈值、哈希、无模板接入和验收边界 |
+| [自生成总体胶路掩膜模型](../deployment/models/route_mask/route_mask_unet512_random80_seed20261220/README.md) | route `mask.onnx` 的数据、滑窗推理、合成指标、哈希和非验收边界 |
 | [VM 结果查看器](../deployment/vm-viewer/README.md) | 接收 VM 结果、双图同步或独立缩放平移、历史保存/回看、清理功能、构建和冒烟测试 |
 
 ## 项目与流程

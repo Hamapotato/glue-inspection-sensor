@@ -1,15 +1,27 @@
 ﻿param(
-    [string]$Dotnet = "D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe"
+    [string]$Dotnet = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $viewerRoot = Split-Path -Parent $PSScriptRoot
+$repositoryRoot = Split-Path -Parent (Split-Path -Parent $viewerRoot)
 $project = Join-Path $viewerRoot "src\GlueInspect.VmViewer\GlueInspect.VmViewer.csproj"
 $viewerDirectory = Join-Path $viewerRoot "src\GlueInspect.VmViewer"
 $viewerExe = Join-Path $viewerDirectory "bin\Release\net10.0-windows\GlueInspect.VmViewer.exe"
 
-if (-not (Test-Path -LiteralPath $Dotnet))
+if ([string]::IsNullOrWhiteSpace($Dotnet))
+{
+    $candidates = @(
+        (Join-Path $repositoryRoot ".cache\dotnet-sdk\dotnet.exe"),
+        "D:\WORK\.dotnet-sdk-10.0.402\dotnet.exe"
+    )
+    $Dotnet = $candidates |
+        Where-Object { Test-Path -LiteralPath $_ } |
+        Select-Object -First 1
+}
+
+if ([string]::IsNullOrWhiteSpace($Dotnet) -or -not (Test-Path -LiteralPath $Dotnet))
 {
     $dotnetCommand = Get-Command "dotnet.exe" -ErrorAction SilentlyContinue
     if ($null -eq $dotnetCommand)

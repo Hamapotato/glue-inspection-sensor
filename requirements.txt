@@ -3,7 +3,10 @@ numpy>=1.24
 opencv-python>=4.8
 PyYAML>=6.0
 
-# 深度学习（可选）：P3/P4 阶段再装，按 CUDA 版本选择官方 wheel
+# Windows 识别前端的 BF2-F491 RPN ONNX 推理运行库
+onnxruntime>=1.16
+
+# 深度学习训练（可选）：按 CUDA 版本选择官方 wheel
 # 参考：https://pytorch.org/get-started/locally/
 # torch>=2.0
 # torchvision>=0.15

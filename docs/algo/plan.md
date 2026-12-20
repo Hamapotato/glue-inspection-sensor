@@ -43,6 +43,10 @@
 [M06 首轮部署包](../../deployment/visionmaster/glue_m06_inspection_v1/README.md)。
 该模型目前只有首轮运行观察，尚无冻结测试指标。
 
+Windows 自研前端另接入 BF2-F491 RPN 作为**胶条 RoI 定位辅助模型**，见
+[RPN 胶条 RoI 定位接入](rpn-locator-integration.md)。该模型只输出候选框，
+不改变“像素级掩膜 -> 卡尺边缘对”的主线，也不能替代分割层。
+
 ### 2.2 扫描量测层
 
 接口：`algo.scanline.scan_glue_strip`

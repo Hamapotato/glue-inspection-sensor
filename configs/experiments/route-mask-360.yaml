@@ -1,0 +1,135 @@
+# 自生成总体胶路分割实验：3 条路线 × 120 张 = 360 张，80/20 划分。
+# 80% 训练池内再切 10% 验证集用于早停和阈值选择；20% 测试集冻结。
+
+route_mask_training:
+  version: glue-route-mask-360-v1
+  seed: 20261221
+  scenario_cycle:
+    [normal, break, normal, wide, normal, narrow, normal, bend,
+     normal, break, normal, wide, normal, narrow, normal, bend,
+     break, wide, narrow, bend]
+  dataset_overrides:
+    image_size: [1080, 1440]
+    global_image_size: [1800, 3600]
+    camera:
+      s_min: 0.06
+      s_max: 0.94
+      max_along_px: 10.0
+      max_cross_px: 12.0
+      max_angle_deg: 2.5
+      gun_camera_arc_offset_s: 0.0
+    route:
+      point_count: 501
+      margin_ratio: 0.06
+      base_width_px: 42.0
+      width_variation: 0.012
+      min_width_px: 12.0
+    defects:
+      interval_span_s: [0.065, 0.105]
+      center_jitter_s: [-0.012, 0.012]
+      taper_ratio: 0.25
+      break_margin_px: 4.0
+      wide_scale: [1.36, 1.50]
+      narrow_scale: [0.52, 0.64]
+      bend_amplitude_px: [30.0, 35.0]
+      bend_interval_span_s: [0.10, 0.11]
+    preview:
+      tile_size: [360, 480]
+  routes:
+    - route_id: route-mask-01
+      sample_count: 120
+      seed: 20261221
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.48
+          amplitude_ratio: 0.18
+          wave_count: 0.80
+          phase_rad: 0.15
+          drift_ratio: 0.025
+          base_width_px: 42.0
+    - route_id: route-mask-02
+      sample_count: 120
+      seed: 20261222
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.53
+          amplitude_ratio: 0.24
+          wave_count: 1.35
+          phase_rad: -0.85
+          drift_ratio: -0.03
+          base_width_px: 38.0
+    - route_id: route-mask-03
+      sample_count: 120
+      seed: 20261223
+      dataset_overrides:
+        route:
+          center_y_ratio: 0.49
+          amplitude_ratio: 0.20
+          wave_count: 2.05
+          phase_rad: 1.10
+          drift_ratio: 0.045
+          base_width_px: 46.0
+
+paths:
+  dataset_root: outputs/synthetic/glue-route-mask-360-v1
+  output_dir: outputs/models/route_mask/route_mask_unet512_random80_seed20261220
+
+split:
+  train_ratio: 0.8
+  val_ratio_from_train_pool: 0.1
+  seed: 20261220
+  group_key: route-scenario
+
+crop:
+  input_size: 512
+  samples_per_image: 2       # 每图每轮：1 个正样本图块 + 1 个随机图块
+  positive_jitter_px: 48
+  augmentation:
+    horizontal_flip_prob: 0.5
+    vertical_flip_prob: 0.5
+    rotate_deg: 8.0
+    contrast: 0.15
+    brightness: 0.12
+    gamma_range: [0.85, 1.18]
+    blur_prob: 0.15
+    noise_prob: 0.20
+    noise_std: 0.015
+
+model:
+  architecture: mobilenet_v3_small_unet
+  pretrained: true
+  dropout: 0.1
+
+train:
+  device: cuda
+  seed: 20261220
+  epochs: 60
+  batch_size: 8
+  num_workers: 0
+  lr_encoder: 0.0001
+  lr_decoder: 0.0004
+  weight_decay: 0.0001
+  amp: true
+  grad_clip: 1.0
+  loss:
+    bce_weight: 0.5
+    dice_weight: 0.5
+    pos_weight: 6.0
+  scheduler:
+    factor: 0.5
+    patience: 6
+    min_lr: 0.000001
+  early_stopping:
+    patience: 14
+    min_delta: 0.001
+
+eval:
+  monitor_threshold: 0.5
+  threshold_grid: [0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70]
+  boundary_tolerance_px: 2
+  component_min_area_px: 50
+
+inference:
+  mode: sliding_window
+  window_size: 512
+  window_stride: 384

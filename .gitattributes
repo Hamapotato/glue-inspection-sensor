@@ -6,3 +6,6 @@
 *.jpeg binary
 *.sol binary
 *.cmd text eol=crlf
+
+# 模型及配套 JSON 以 manifest 中的字节哈希为准，禁止换行符规范化。
+outputs/models/** -text

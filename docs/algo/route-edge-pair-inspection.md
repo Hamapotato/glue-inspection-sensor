@@ -133,25 +133,29 @@ INVALID_MEASUREMENT
 ### 4.5 后台参数覆盖
 
 工作台主页面只保留“后台参数”入口，点击后整页切换到独立参数页。该页集中管理
-分割模型路径、受限刚体位姿修正开关和四组边缘对参数：
+模型路径、受限刚体位姿修正开关、RPN RoI 参数和四组边缘对参数：
 
+- RPN 胶条定位（置信度、最小边长、候选数、最大输出和 CIoU-NMS）；
 - 卡尺与边缘对搜索；
 - 受限刚体位姿修正；
 - 边缘对候选代价；
 - 缺陷判定与 NG 阈值。
 
 字段定义由 `scripts/backend_settings.py --schema` 从 `configs/default.yaml`
-动态读取，WPF 不另存业务默认值。模型路径默认指向仓库内 BF2-F491 V2 正式
-模型；上次保存的非空路径优先，未重新选择模型时保存其他参数会保留上次使用
-的路径。用户未修改其他字段时保持配置初始值；保存后写入当前用户的
+动态读取，WPF 不另存业务默认值。模型路径默认指向仓库内胶条像素分割
+`mask.onnx`，RPN 路径由独立配置键保存；上次保存的非空路径优先，未重新选择
+模型时保存其他参数会保留上次使用的路径。用户未修改其他字段时保持配置初始
+值；保存后写入当前用户的
 `%LOCALAPPDATA%\GlueInspect\backend-settings.json`。
 
-每次检测通过 `scripts/inspect_route_frame.py --settings-json` 传入该文件。
-Python 后端会重新检查字段、数值范围和宽度上下限关系，再合并到默认配置并用于
-实际边缘对量测；检测结果同时记录实际 `route_inspection` 参数、模型路径和模型
-加载状态。当前本地后端仍使用数据集真值掩膜，未接入真实分割模型加载器，因此
-配置模型路径后明确返回 `dataset_truth_mask_used_model_not_loaded`，不会宣称模型
-已经参与推理。
+带总体模板的每次检测通过 `scripts/inspect_route_frame.py --settings-json`
+传入该文件。Python 后端会重新检查字段、数值范围和宽度上下限关系，再合并到
+默认配置，并加载配置中的掩膜 ONNX。route 模型执行 512×512 整图滑窗，
+以模型推荐阈值 0.70 将概率图二值化后送入边缘对量测；脚本不读取
+`masks/glue` 真值掩膜，`labels` 只提供 `nominal_camera_transform` 等卡尺
+初始布置元数据。检测结果记录实际 `route_inspection` 参数、模型路径、
+`route_mask_onnx_loaded` 和模型掩膜来源。离线基准脚本仍可显式注入真值掩膜，
+但该口径只用于验证分割之后的量测算法，不属于工作台检测链路。
 
 ## 5. 合成评测
 
@@ -198,9 +202,11 @@ severe：63 / 63 匹配
 生成图像沿用现有合成胶条灰度域，输出 Mono8 PNG 和 `background/glue`
 真值掩膜。算法阶段直接注入真值掩膜，不需要重新训练分割模型。
 
-当前仓库中的 BF2-F491 V2 模型仍是 VM 专用本地 `.bin`，尚未建立脱离 VM
-的自研推理入口。因此 `model_validation_status=not_run`；不能声称现有模型
-已经在新数据上完成识别测试。
+BF2-F491 RPN 的 ONNX/RKNN 权重和 Windows 自研入口已经接入，见
+[RPN 胶条 RoI 定位接入](rpn-locator-integration.md)。该模型只定位胶条框，
+不输出像素掩膜，因此自研精确边缘对链路仍处于
+`model_validation_status=not_run`。仓库中的 BF2-F491 V2 `.bin` 仍是 VM
+专用分割模型；不能声称现有分割模型已经在新数据上完成脱离 VM 的识别测试。
 
 ## 7. 尚未完成
 

@@ -23,7 +23,7 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 完成分割模型接口、二值后处理和主线流水线
 - [x] 完成旋转扫描矩形、边缘中点曲线和缺陷判定
 - [x] 扫描矩形横向宽度默认至少为实测胶宽的 3 倍
-- [x] 归档旧 RPN、YOLO 反光、面积/骨架平均宽度等实现
+- [x] 归档旧论文 RPN、YOLO 反光、面积/骨架平均宽度等实现
 - [x] 生成 `visiontrain-glue-binary-v5` 合成训练与导出数据
 - [x] 完成 VisionMaster 首轮方案运行、正式命名和部署资产归档
 - [x] 完成 VM 结果查看前端、TCP 通信、时间绑定、历史回看和清理
@@ -38,6 +38,12 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [x] 工作台记住上次输入选择，并显示工控机 GPIO1 / Line2 数字状态波形
 - [x] 工作台接入工件级无间隔连续执行、人工通过/不通过确认和数据清理语义
 - [x] 工作台增加独立后台参数页，集中管理模型路径与边缘对检测参数
+- [x] 取回 BF2-F491 RPN ONNX/RKNN 权重并接入前端胶条 RoI 定位与相机内存帧预览
+- [x] 归档 BF2-F491 胶条像素分割模型 `mask.onnx`，记录输入输出、阈值、来源和哈希
+- [x] 前端默认切换为 BF2 数据集 + RPN RoI + `mask.onnx` 无模板识别模式
+- [x] 后台参数页一键同步切换 BF2/route 模型及各自 123/360 张样本
+- [x] 生成 360 张总体胶路掩膜训练集并训练 route `mask.onnx`
+- [x] 后台增加生成测试集预设，自动选择总体模板并用 route 模型掩膜执行总体胶路检测
 - [x] 默认工作台去除 TCP 监听，改为本地输入模式
 - [ ] 训练并部署经真实数据验证的胶条/背景分割模型
 - [ ] 完成真实相机标定、尺寸验证和缺陷验收
@@ -81,6 +87,10 @@ GitHub：[Hamapotato/glue-inspection-sensor](https://github.com/Hamapotato/glue-
 - [M06 同轨迹验证数据集](docs/algo/m06-matched-validation-dataset.md)
 - [自研总体胶路边缘对检测](docs/algo/route-edge-pair-inspection.md)
 - [总体胶路三套三档合成样本集](docs/algo/route-sample-sets.md)
+- [BF2-F491 RPN 胶条 RoI 定位接入](docs/algo/rpn-locator-integration.md)
+- [本地模型资产索引](deployment/models/README.md)
+- [BF2-F491 胶条像素分割模型](deployment/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/README.md)
+- [BF2-F491 胶条掩膜识别测试模式](docs/algo/bf2-mask-recognition-mode.md)
 - [任务清单](docs/algo/tasks.md)
 - [旧论文算法归档](archive/legacy-paper-algorithm/README.md)
 - [非主线文档归档](archive/non-mainline-docs/README.md)
@@ -125,6 +135,10 @@ py -3 scripts/generate_m06_validation_dataset.py `
 # 生成三套总体模板、三档样本（每档 21 张，共 189 张）
 py -3 scripts/generate_route_sample_sets.py `
   --out outputs/synthetic/glue-route-sample-sets-v2
+
+# 生成 360 张总体胶路掩膜训练图，使用 GPU 训练并导出 ONNX
+.\.venv\Scripts\python.exe scripts\generate_route_mask_dataset_360.py
+.\.venv\Scripts\python.exe scripts\train_route_mask.py
 ```
 
 ## 验证边界
@@ -133,10 +147,18 @@ py -3 scripts/generate_route_sample_sets.py `
 运行中观察到断胶、过宽、过窄和气泡响应。尚无逐类命中数、误报率、耗时等
 冻结指标；M06 验证集仍是合成数据，真实相机胶宽和缺陷验收也尚未完成。
 
-VM 结果查看器保留旧 TCP 协议代码作为兼容入口；当前默认工作台已改为本地
-模板/样本文件夹/自研后端模式，启动时不监听 `127.0.0.1:5001`。三套三档共
+当前 Windows 识别前端保留 BF2-F491 的无模板掩膜测试模式，并新增
+`route-set-01/occasional` 生成测试集预设。无模板输入执行
+`RPN RoI -> 512×512 裁剪 -> mask.onnx -> 原图坐标概率还原 -> 二值掩膜`。
+无模板文件夹输入和相机内存帧只测试胶条像素识别能力，固定返回
+`UNKNOWN / MASK_SEGMENTATION_ONLY`；生成测试集预设会自动选择
+`route-set-01` 总体模板和 route `mask.onnx`，把模型概率输出按阈值二值化后
+直接送入理论卡尺和边缘对检测。该入口不再读取 `masks/glue` 标注掩膜。
+
+VM 结果查看器保留旧 TCP 协议代码作为兼容入口；当前默认工作台已改为 BF2
+无模板掩膜识别模式，启动时不监听 `127.0.0.1:5001`。三套三档共
 189 张高分辨率合成图的真值掩膜边缘对主判定全部匹配，但只证明合成样本和
-自研量测链路自洽，不代表现有分割模型或真实产线已经验收。当前 70 项 Python
+自研量测链路自洽，不代表现有分割模型或真实产线已经验收。当前 81 项 Python
 测试和前端冒烟测试均通过。
 
 正式 `glue_m06_inspection_v1.sol` 已包含内存帧脚本、通信和图形输出接线；

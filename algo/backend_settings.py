@@ -45,6 +45,66 @@ class GroupDefinition:
 
 GROUP_DEFINITIONS: tuple[GroupDefinition, ...] = (
     GroupDefinition(
+        "rpn_locator",
+        "RPN 胶条定位",
+        (
+            "控制 320×320 胶条 RoI 定位模型的候选框筛选。"
+            "定位框用于限定识别区域，不替代像素级胶条分割掩膜。"
+        ),
+        (
+            ParameterDefinition(
+                "rpn_locator.score_threshold",
+                "RoI 置信度阈值",
+                "比例",
+                "RPN 分类分数低于该值的候选胶条框不参与后续筛选。",
+                0.01,
+                0.99,
+                0.01,
+                3,
+            ),
+            ParameterDefinition(
+                "rpn_locator.min_size_px",
+                "RoI 最小边长",
+                "px",
+                "候选框解码后的宽或高小于该值时被剔除。",
+                1.0,
+                320.0,
+                1.0,
+                2,
+            ),
+            ParameterDefinition(
+                "rpn_locator.pre_nms_top_k",
+                "NMS 前最大候选数",
+                "个",
+                "按置信度保留并送入非极大值抑制的候选框数量上限。",
+                1.0,
+                3600.0,
+                1.0,
+                0,
+            ),
+            ParameterDefinition(
+                "rpn_locator.max_rois",
+                "最终最大 RoI 数",
+                "个",
+                "完成 NMS 后允许返回并交给识别链路的胶条 RoI 数量上限。",
+                1.0,
+                100.0,
+                1.0,
+                0,
+            ),
+            ParameterDefinition(
+                "rpn_locator.nms_iou_threshold",
+                "RoI 重叠抑制阈值",
+                "比例",
+                "两个候选框的 CIoU 相似度超过该值时保留高分框并抑制低分框。",
+                0.01,
+                0.99,
+                0.01,
+                3,
+            ),
+        ),
+    ),
+    GroupDefinition(
         "geometry",
         "卡尺与边缘对搜索",
         "控制理论轨迹卡尺的布置密度、长度以及左右边缘对的候选搜索范围。",
@@ -449,9 +509,13 @@ def build_settings_schema(config: Mapping[str, Any]) -> dict[str, Any]:
         "schema_version": SCHEMA_VERSION,
         "model_path": {
             "key": "segmentation.model_path",
-            "label": "分割模型文件路径",
+            "label": "BF2 胶条像素分割模型（ONNX）文件路径",
             "description": (
-                "选择胶条/背景分割模型文件；未修改时保留默认或上次使用的路径。"
+                "Windows 识别前端加载 BF2 胶条像素分割 ONNX 模型；"
+                "RPN 定位模型由配置中的 rpn_locator.model_path 单独提供，"
+                "仅用于裁剪胶条 RoI。"
+                "RKNN 文件仅用于 RK3588 板端，不能由当前 Windows 进程加载。"
+                "未修改时保留默认或上次使用的路径。"
             ),
             "default_value": default_model_path,
         },
@@ -474,6 +538,8 @@ def _require_number(key: str, value: Any) -> float:
     number = float(value)
     if not math.isfinite(number):
         raise ValueError(f"参数“{definition.label}”必须是有限数值")
+    if definition.decimal_places == 0 and not number.is_integer():
+        raise ValueError(f"参数“{definition.label}”必须是整数")
     if number < definition.minimum or number > definition.maximum:
         raise ValueError(
             f"参数“{definition.label}”超出允许范围 "
@@ -561,4 +627,43 @@ def load_settings_file(path: str | Path, config: Config) -> Config:
     if not settings_path.is_file():
         raise FileNotFoundError(f"后台参数文件不存在：{settings_path}")
     document = json.loads(settings_path.read_text(encoding="utf-8"))
+    return apply_settings_document(config, document)
+
+
+def _is_legacy_non_mask_model_path(value: str) -> bool:
+    """判断旧版 RPN、RKNN 或 VM .bin 模型路径。"""
+
+    path = Path(value.strip())
+    if path.name.lower() in {
+        "rpn.onnx",
+        "rpn-static.onnx",
+        "rpn-fp16.rknn",
+        "rpn-int8.rknn",
+    }:
+        return True
+    return path.suffix.lower() in {".bin", ".rknn"}
+
+
+def load_bf2_mask_settings_file(
+    path: str | Path,
+    config: Config,
+) -> Config:
+    """加载当前 BF2 掩膜模式参数，并迁移旧模型路径。
+
+    旧版后台参数文件可能把 RPN 或 VisionMaster `.bin` 模型写入
+    ``model_path``。当前 ``segmentation.model_path`` 已改为 BF2 掩膜 ONNX；
+    这些旧路径必须忽略并回落到配置默认值，其他检测参数仍继续应用。
+    """
+
+    settings_path = Path(path).resolve()
+    if not settings_path.is_file():
+        raise FileNotFoundError(f"后台参数文件不存在：{settings_path}")
+    document = json.loads(settings_path.read_text(encoding="utf-8"))
+    if isinstance(document, dict):
+        raw_model_path = document.get("model_path")
+        if isinstance(raw_model_path, str) and _is_legacy_non_mask_model_path(
+            raw_model_path
+        ):
+            document = dict(document)
+            document.pop("model_path", None)
     return apply_settings_document(config, document)

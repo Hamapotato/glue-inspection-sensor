@@ -9,15 +9,60 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
+import cv2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from algo.route_dataset import generate_route_local_dataset  # noqa: E402
+from algo.segmentation import MaskSegmenter  # noqa: E402
+from scripts import inspect_route_frame  # noqa: E402
 from tests.test_edge_pair import make_config  # noqa: E402
+
+
+class _InjectedRouteMaskModel(MaskSegmenter):
+    """在脚本测试中替代 ONNX 会话，但保留模型输出的接口语义。"""
+
+    def __init__(self, mask, model_path: Path):
+        super().__init__(
+            mask,
+            source="route_mask_unet_tiled512_onnx",
+        )
+        self.model_path = model_path
+        self.threshold = 0.70
+        self.inference_mode = "sliding_window"
+
+
+def _run_main(
+    arguments: list[str],
+    segmenter: _InjectedRouteMaskModel,
+) -> tuple[int, str, str]:
+    stdout = StringIO()
+    stderr = StringIO()
+    original_argv = sys.argv
+    try:
+        sys.argv = [
+            str(ROOT / "scripts" / "inspect_route_frame.py"),
+            *arguments,
+        ]
+        with (
+            patch.object(
+                inspect_route_frame,
+                "mask_segmenter_from_config",
+                return_value=segmenter,
+            ),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            return inspect_route_frame.main(), stdout.getvalue(), stderr.getvalue()
+    finally:
+        sys.argv = original_argv
 
 
 class TestRouteInspectionCli(unittest.TestCase):
@@ -33,11 +78,22 @@ class TestRouteInspectionCli(unittest.TestCase):
             )
             generate_route_local_dataset(dataset, cfg, seed=42)
             image = next((dataset / "frames").glob("*_bend_*.png"))
+            mask_path = (
+                dataset
+                / "masks"
+                / "glue"
+                / f"{image.stem}.png"
+            )
+            mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+            self.assertIsNotNone(mask)
+            shutil.rmtree(dataset / "masks")
+            segmenter = _InjectedRouteMaskModel(
+                mask,
+                Path(temp_dir) / "route-mask.onnx",
+            )
 
-            completed = subprocess.run(
+            returncode, stdout, stderr = _run_main(
                 [
-                    sys.executable,
-                    str(ROOT / "scripts" / "inspect_route_frame.py"),
                     "--image",
                     str(image),
                     "--out",
@@ -45,16 +101,12 @@ class TestRouteInspectionCli(unittest.TestCase):
                     "--config",
                     str(config_path),
                 ],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
+                segmenter,
             )
             self.assertEqual(
-                completed.returncode,
+                returncode,
                 0,
-                completed.stderr or completed.stdout,
+                stderr or stdout,
             )
             result_path = output / "result.json"
             payload = json.loads(result_path.read_text(encoding="utf-8"))
@@ -65,8 +117,17 @@ class TestRouteInspectionCli(unittest.TestCase):
             self.assertTrue((output / "route_map.png").is_file())
             self.assertEqual(
                 payload["segmentation_source"],
-                "dataset_truth_mask",
+                "route_mask_unet_tiled512_onnx",
             )
+            self.assertEqual(
+                payload["mask_generation"],
+                "model_probability_threshold",
+            )
+            self.assertEqual(
+                payload["model_loading_status"],
+                "route_mask_onnx_loaded",
+            )
+            self.assertFalse((dataset / "masks").exists())
             self.assertFalse(payload["acceptance_eligible"])
             self.assertEqual(
                 payload["template_route_id"],
@@ -87,11 +148,21 @@ class TestRouteInspectionCli(unittest.TestCase):
             image = next((dataset / "frames").glob("*_normal_*.png"))
             template = dataset / "global" / "route_reference.png"
             output = root / "inspection-output"
+            mask_path = (
+                dataset
+                / "masks"
+                / "glue"
+                / f"{image.stem}.png"
+            )
+            mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+            self.assertIsNotNone(mask)
+            segmenter = _InjectedRouteMaskModel(
+                mask,
+                root / "route-mask.onnx",
+            )
 
-            completed = subprocess.run(
+            returncode, stdout, stderr = _run_main(
                 [
-                    sys.executable,
-                    str(ROOT / "scripts" / "inspect_route_frame.py"),
                     "--image",
                     str(image),
                     "--template",
@@ -101,16 +172,12 @@ class TestRouteInspectionCli(unittest.TestCase):
                     "--config",
                     str(config_path),
                 ],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
+                segmenter,
             )
             self.assertEqual(
-                completed.returncode,
+                returncode,
                 0,
-                completed.stderr or completed.stdout,
+                stderr or stdout,
             )
             payload = json.loads(
                 (output / "result.json").read_text(encoding="utf-8")
@@ -176,8 +243,17 @@ class TestRouteInspectionCli(unittest.TestCase):
             )
             generate_route_local_dataset(dataset, cfg, seed=44)
             image = next((dataset / "frames").glob("*_normal_*.png"))
+            mask_path = (
+                dataset
+                / "masks"
+                / "glue"
+                / f"{image.stem}.png"
+            )
+            mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+            self.assertIsNotNone(mask)
             model_path = root / "glue-segmenter.onnx"
             model_path.write_bytes(b"test-model")
+            segmenter = _InjectedRouteMaskModel(mask, model_path)
             settings_path = root / "backend-settings.json"
             settings_path.write_text(
                 json.dumps(
@@ -197,10 +273,8 @@ class TestRouteInspectionCli(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            completed = subprocess.run(
+            returncode, stdout, stderr = _run_main(
                 [
-                    sys.executable,
-                    str(ROOT / "scripts" / "inspect_route_frame.py"),
                     "--image",
                     str(image),
                     "--out",
@@ -210,16 +284,12 @@ class TestRouteInspectionCli(unittest.TestCase):
                     "--settings-json",
                     str(settings_path),
                 ],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
+                segmenter,
             )
             self.assertEqual(
-                completed.returncode,
+                returncode,
                 0,
-                completed.stderr or completed.stdout,
+                stderr or stdout,
             )
             payload = json.loads(
                 (output / "result.json").read_text(encoding="utf-8")
@@ -234,7 +304,7 @@ class TestRouteInspectionCli(unittest.TestCase):
             )
             self.assertEqual(
                 payload["model_loading_status"],
-                "dataset_truth_mask_used_model_not_loaded",
+                "route_mask_onnx_loaded",
             )
             self.assertFalse(
                 payload["route_inspection_settings"]["pose"]["enabled"]
@@ -251,9 +321,10 @@ class TestRouteInspectionCli(unittest.TestCase):
                 ],
                 0.60,
             )
-            self.assertTrue(
+            self.assertFalse(
                 any(
-                    "未加载该模型" in item
+                    "dataset_truth_mask" in item
+                    or "未加载该模型" in item
                     for item in payload["degradations"]
                 )
             )

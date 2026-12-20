@@ -37,7 +37,9 @@ def main() -> int:
 
     config = load_config(args.config)
     schema = build_settings_schema(config)
-    print(json.dumps(schema, ensure_ascii=False))
+    # WPF 通过重定向标准输出读取该 JSON。Windows 普通控制台可能使用 GBK，
+    # 纯 ASCII 的 JSON 转义不受控制台代码页影响；反序列化后仍是中文。
+    print(json.dumps(schema, ensure_ascii=True))
     return 0
 
 

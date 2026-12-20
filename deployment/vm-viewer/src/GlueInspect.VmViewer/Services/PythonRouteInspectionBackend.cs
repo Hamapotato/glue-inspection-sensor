@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.Json;
+using GlueInspect.VmViewer.Models;
 
 namespace GlueInspect.VmViewer.Services;
 
-/// <summary>调用仓库内自研路线边缘对检测脚本的单帧后端。</summary>
+/// <summary>按模板输入选择掩膜识别或总体胶路检测脚本的单帧后端。</summary>
 public sealed class PythonRouteInspectionBackend : IInspectionBackend
 {
     private readonly ViewerOptions _options;
@@ -19,30 +21,47 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
         _settingsStore = settingsStore ?? new BackendSettingsStore();
     }
 
-    public string DisplayName => "自研总体胶路边缘对检测（Python 后端）";
+    public string DisplayName => "胶条分割与总体胶路检测（ONNX）";
 
     public async Task<InspectionBackendResult> InspectAsync(
         InspectionBackendRequest request,
         string outputRoot,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.ImagePath))
+        var cameraImage = request.CameraImage;
+        if (cameraImage is null && string.IsNullOrWhiteSpace(request.ImagePath))
         {
-            throw new NotSupportedException(
-                "当前 Python 后端只支持磁盘图像路径；相机内存帧需先实现"
-                + "对应的 GlueSegmenter 推理适配。");
+            throw new ArgumentException(
+                "检测请求必须提供图像路径或相机内存帧。",
+                nameof(request));
         }
-        if (!File.Exists(request.ImagePath))
+        if (cameraImage is null && !File.Exists(request.ImagePath))
             throw new FileNotFoundException("输入图像不存在。", request.ImagePath);
+        if (cameraImage is not null)
+            ValidateCameraImage(cameraImage);
 
         var workspace = _options.WorkspaceRoot
             ?? WorkspaceLocator.Find()
             ?? throw new DirectoryNotFoundException(
                 "找不到仓库根目录；请通过 --workspace 指定。");
+        var useRouteInspection = !string.IsNullOrWhiteSpace(
+            request.TemplatePath);
+        if (useRouteInspection && cameraImage is not null)
+        {
+            throw new NotSupportedException(
+                "总体胶路检测当前只支持文件夹图片；相机内存帧请使用无模板识别模式。");
+        }
+        if (useRouteInspection && !File.Exists(request.TemplatePath))
+            throw new FileNotFoundException(
+                "总体胶路模板图片不存在。",
+                request.TemplatePath);
+
         var script = Path.Combine(
             workspace,
             "scripts",
-            "inspect_route_frame.py");
+            useRouteInspection
+                ? "inspect_route_frame.py"
+                : "inspect_bf2_mask_frame.py");
         if (!File.Exists(script))
             throw new FileNotFoundException("找不到单帧检测脚本。", script);
 
@@ -61,24 +80,53 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            RedirectStandardInput = cameraImage is not null,
         };
         foreach (var argument in _options.PythonPrefixArguments)
             startInfo.ArgumentList.Add(argument);
-        foreach (var argument in new[]
-                 {
-                     script,
-                     "--image",
-                     request.ImagePath,
-                     "--out",
-                     frameDirectory,
-                 })
+        startInfo.ArgumentList.Add(script);
+        if (cameraImage is null)
         {
-            startInfo.ArgumentList.Add(argument);
+            foreach (var argument in new[]
+                     {
+                         "--image",
+                         request.ImagePath!,
+                         "--out",
+                         frameDirectory,
+                     })
+                startInfo.ArgumentList.Add(argument);
+            if (useRouteInspection)
+            {
+                startInfo.ArgumentList.Add("--template");
+                startInfo.ArgumentList.Add(request.TemplatePath!);
+            }
         }
-        if (!string.IsNullOrWhiteSpace(request.TemplatePath))
+        else
         {
-            startInfo.ArgumentList.Add("--template");
-            startInfo.ArgumentList.Add(request.TemplatePath);
+            var pixelFormat = cameraImage.PixelFormatCode switch
+            {
+                1 => "mono8",
+                2 => "rgb24",
+                _ => throw new InvalidDataException(
+                    $"不支持的相机像素格式：{cameraImage.PixelFormatCode}"),
+            };
+            foreach (var argument in new[]
+                     {
+                         "--memory-stdin",
+                         "--out",
+                         frameDirectory,
+                         "--width",
+                         cameraImage.Width.ToString(CultureInfo.InvariantCulture),
+                         "--height",
+                         cameraImage.Height.ToString(CultureInfo.InvariantCulture),
+                         "--stride",
+                         cameraImage.Stride.ToString(CultureInfo.InvariantCulture),
+                         "--pixel-format",
+                         pixelFormat,
+                     })
+                startInfo.ArgumentList.Add(argument);
         }
         if (_settingsStore.HasSavedSettings)
         {
@@ -100,6 +148,13 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
         timeout.CancelAfter(TimeSpan.FromSeconds(120));
         try
         {
+            if (cameraImage is not null)
+            {
+                await process.StandardInput.BaseStream.WriteAsync(
+                    cameraImage.Pixels,
+                    timeout.Token);
+                process.StandardInput.BaseStream.Close();
+            }
             await process.WaitForExitAsync(timeout.Token);
         }
         catch (OperationCanceledException)
@@ -135,10 +190,14 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
         var overlay = Path.Combine(
             frameDirectory,
             ReadRequiredString(root, "overlay"));
-        var routeMap = Path.Combine(
-            frameDirectory,
-            ReadRequiredString(root, "route_map"));
-        if (!File.Exists(overlay) || !File.Exists(routeMap))
+        var routeMap = ReadOptionalImagePath(root, "route_map", frameDirectory);
+        var auxiliaryImage = ReadOptionalImagePath(
+            root,
+            "auxiliary_image",
+            frameDirectory);
+        if (!File.Exists(overlay)
+            || routeMap is not null && !File.Exists(routeMap)
+            || auxiliaryImage is not null && !File.Exists(auxiliaryImage))
             throw new InvalidDataException("检测后端结果图不完整。");
 
         var defectTypes = new List<int>();
@@ -160,7 +219,30 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
                 : defectTypes.Count,
             defectTypes,
             overlay,
-            routeMap);
+            routeMap,
+            root.TryGetProperty("diagnostics", out var diagnostics)
+            && diagnostics.ValueKind == JsonValueKind.String
+                ? diagnostics.GetString() ?? ""
+                : "",
+            auxiliaryImage);
+    }
+
+    private static void ValidateCameraImage(MemoryImage image)
+    {
+        if (image.Width <= 0 || image.Height <= 0)
+            throw new InvalidDataException("相机帧宽高必须大于 0。");
+        if (image.PixelFormatCode is not (1 or 2))
+            throw new InvalidDataException(
+                $"不支持的相机像素格式编码：{image.PixelFormatCode}。");
+        var minimumStride = checked(image.Width * image.BytesPerPixel);
+        if (image.Stride < minimumStride)
+            throw new InvalidDataException(
+                $"相机帧 stride={image.Stride} 小于最小行字节数 {minimumStride}。");
+        var expectedLength = checked(image.Stride * image.Height);
+        if (image.Pixels.Length != expectedLength)
+            throw new InvalidDataException(
+                $"相机帧字节数不匹配：实际 {image.Pixels.Length}，"
+                + $"应为 {expectedLength}。");
     }
 
     private static string ReadRequiredString(JsonElement root, string name)
@@ -172,6 +254,20 @@ public sealed class PythonRouteInspectionBackend : IInspectionBackend
             throw new InvalidDataException($"检测结果缺少字段：{name}");
         }
         return property.GetString()!;
+    }
+
+    private static string? ReadOptionalImagePath(
+        JsonElement root,
+        string name,
+        string frameDirectory)
+    {
+        if (!root.TryGetProperty(name, out var property)
+            || property.ValueKind == JsonValueKind.Null)
+            return null;
+        if (property.ValueKind != JsonValueKind.String
+            || string.IsNullOrWhiteSpace(property.GetString()))
+            throw new InvalidDataException($"检测结果 {name} 字段格式无效。");
+        return Path.Combine(frameDirectory, property.GetString()!);
     }
 
     private static void TryKillIfRunning(Process process)

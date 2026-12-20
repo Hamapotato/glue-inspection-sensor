@@ -142,6 +142,19 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
     public string ExternalActivationText =>
         "工控机触发：Line2 上升沿（RisingEdge）";
 
+    public bool IsSingleFrameCaptureActive =>
+        _activeMode == CameraCaptureMode.SoftwareSingle;
+
+    public bool IsContinuousCaptureActive =>
+        _activeMode == CameraCaptureMode.Continuous;
+
+    public bool IsComputerModeActive =>
+        _activeMode is CameraCaptureMode.SoftwareSingle
+            or CameraCaptureMode.Continuous;
+
+    public bool IsIndustrialTriggerActive =>
+        _activeMode == CameraCaptureMode.ExternalLine2;
+
     public string ComputerModeHint => _activeMode == CameraCaptureMode.Continuous
         ? "连续取景中：当前帧只显示原图，不进入检测和结果统计"
         : "点击拍一帧或开始连续拍摄；连续画面只作取景预览";
@@ -208,7 +221,7 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
             var cancellation = new CancellationTokenSource();
             _process = process;
             _sessionCancellation = cancellation;
-            _activeMode = mode;
+            SetActiveCaptureMode(mode);
             IsLineMonitorActive = keepLineMonitor;
             _receivedFrames = 0;
             IsActive = true;
@@ -262,7 +275,7 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
             var cancellation = new CancellationTokenSource();
             _process = process;
             _sessionCancellation = cancellation;
-            _activeMode = CameraCaptureMode.LineMonitor;
+            SetActiveCaptureMode(CameraCaptureMode.LineMonitor);
             ResetLineMonitorDisplay();
             IsLineMonitorActive = true;
             IsActive = true;
@@ -322,7 +335,7 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
             cancellation = new CancellationTokenSource();
             _process = process;
             _sessionCancellation = cancellation;
-            _activeMode = CameraCaptureMode.SoftwareSingle;
+            SetActiveCaptureMode(CameraCaptureMode.SoftwareSingle);
             IsActive = true;
             ActiveModeText = "电脑控制 · 拍摄一帧";
             Status = "正在发送软件触发并等待一帧";
@@ -618,7 +631,7 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
         _pumpTask = null;
         _process = null;
         _sessionCancellation = null;
-        _activeMode = null;
+        SetActiveCaptureMode(null);
         IsActive = false;
 
         cancellation?.Cancel();
@@ -658,7 +671,7 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
             return;
         _process = null;
         _sessionCancellation = null;
-        _activeMode = null;
+        SetActiveCaptureMode(null);
         _pumpTask = null;
         IsLineMonitorActive = false;
         IsActive = false;
@@ -676,6 +689,18 @@ public sealed class CameraControlViewModel : ObservableObject, IDisposable
             return;
         }
         dispatcher.BeginInvoke(action);
+    }
+
+    private void SetActiveCaptureMode(CameraCaptureMode? mode)
+    {
+        if (_activeMode == mode)
+            return;
+        _activeMode = mode;
+        RaisePropertyChanged(nameof(IsSingleFrameCaptureActive));
+        RaisePropertyChanged(nameof(IsContinuousCaptureActive));
+        RaisePropertyChanged(nameof(IsComputerModeActive));
+        RaisePropertyChanged(nameof(IsIndustrialTriggerActive));
+        RaisePropertyChanged(nameof(ComputerModeHint));
     }
 
     public void Dispose()

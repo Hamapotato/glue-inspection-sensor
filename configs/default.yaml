@@ -11,12 +11,46 @@ calib:
 
 segmentation:
   mode: external              # external | development_threshold（仅无模型冒烟）
-  # 默认使用 BF2-F491 V2 正式模型；相对路径以仓库根目录解析。
-  model_path: deployment/visionmaster/glue_bf2f491_inspection_v2/models/glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin
-  threshold: 0.5              # [假设] 概率图二值化阈值
+  # Windows 前端当前默认加载 BF2-F491 胶条像素分割模型。相对路径以仓库根目录
+  # 解析；RPN 仅作为该模型的 RoI 预处理，不出现在总体模板链路中。
+  model_path: outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/onnx/mask.onnx
+  threshold: 0.65             # mask-model.json 导出元数据推荐阈值
   morph:
     ksize: 5                  # [假设] 分割后开闭核尺寸
     order: open-close         # 先开去噪点，后闭补小孔
+
+# BF2 掩膜测试的 ROI 裁剪参数，与 feat/host-app 训练配置保持一致。
+mask_segmenter:
+  input_size: 512
+  expand_ratio: 0.25          # 框宽高总尺寸增加 25%
+  min_side: 256
+  window_stride: 384          # 滑窗模型重叠步距；BF2 RPN 模型不使用
+
+# BF2-F491 RPN 胶条 RoI 定位参数。
+# 模型输入固定为 320×320、stride=16、3600 个 anchor；anchor 顺序必须与
+# host-app 训练配置一致。该配置只决定候选框筛选，不产生胶条像素掩膜。
+rpn_locator:
+  enabled: true
+  model_path: outputs/models/rpn/bf2_f491_rpn_320_w32_e120_seed0/onnx/rpn.onnx
+  input_size: 320
+  stride: 16
+  score_threshold: 0.3
+  pre_nms_top_k: 3000
+  max_rois: 3
+  min_size_px: 8.0
+  nms_type: ciou
+  nms_iou_threshold: 0.5
+  letterbox_fill: 114
+  anchors_wh:
+    - [20.0, 12.75]
+    - [49.93181818181818, 52.02272727272727]
+    - [36.916666666666664, 121.58333333333333]
+    - [146.16666666666666, 38.166666666666664]
+    - [70.1, 111.25]
+    - [91.83333333333333, 128.25]
+    - [109.66666666666667, 109.16666666666667]
+    - [116.94565217391305, 124.6304347826087]
+    - [138.48, 118.08]
 
 measure:
   mask_connectivity: 8       # 分割掩膜连通域邻接方式

@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "model_id": "bf2_f491_mask_unet_roi512_random80_seed20261220",
+  "task": "glue_strip_pixel_segmentation",
+  "output_type": "pixel_mask_probability",
+  "pixel_mask_output": true,
+  "architecture": "mobilenet_v3_small_unet",
+  "training_config": "feat/host-app:configs/experiments/bf2-f491-mask-unet.yaml",
+  "input": {
+    "name": "image",
+    "shape": [1, 1, 512, 512],
+    "dtype": "float32",
+    "range": [0.0, 1.0],
+    "layout": "NCHW",
+    "channels": "灰度"
+  },
+  "output": {
+    "name": "mask_probability",
+    "shape": [1, 1, 512, 512],
+    "dtype": "float32",
+    "range": [0.0, 1.0]
+  },
+  "recommended_threshold": 0.65,
+  "checkpoint_epoch": 73,
+  "deployment": {
+    "windows_onnx": "onnx/mask.onnx",
+    "export_metadata": "onnx/mask-model.json",
+    "current_frontend_default": true,
+    "frontend_mode": "bf2_mask_recognition_no_template"
+  },
+  "local_directory": "outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220",
+  "tracked_in_git": true,
+  "tracking_policy": "included at explicit user request; other generated outputs remain ignored",
+  "source_note": "用户提供的 BF2-F491 训练输出 onnx 目录；复制后核对字节数与 SHA-256，再删除原位置的两个文件",
+  "source_disposition": "moved_to_recycle_bin_after_sha256_verification",
+  "retrieved_at": "2026-12-19",
+  "asset_check": {
+    "onnx_runtime_load": true,
+    "inputs_observed": ["image [1,1,512,512] float32"],
+    "outputs_observed": ["mask_probability [1,1,512,512] float32"],
+    "accuracy_acceptance": "not_performed"
+  },
+  "files": [
+    {
+      "path": "onnx/mask.onnx",
+      "source_name": "mask.onnx",
+      "bytes": 8616847,
+      "sha256": "6e7dc4e9c593b08b0444370996ec9b2a2fc56af8df03d7567b4b6f3233c321fa"
+    },
+    {
+      "path": "onnx/mask-model.json",
+      "source_name": "mask-model.json",
+      "bytes": 716,
+      "sha256": "b6d40676e783c143cce548498d1af749c6782c02a43b2c340a81c8834b00fbbf"
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "model_id": "route_mask_unet512_random80_seed20261220",
+  "task": "glue_strip_pixel_segmentation",
+  "source": "synthetic",
+  "acceptance_eligible": false,
+  "architecture": "mobilenet_v3_small_unet",
+  "inference_mode": "sliding_window",
+  "input": {
+    "name": "image",
+    "shape": [1, 1, 512, 512],
+    "dtype": "float32",
+    "range": [0.0, 1.0],
+    "layout": "NCHW"
+  },
+  "output": {
+    "name": "mask_probability",
+    "shape": [1, 1, 512, 512],
+    "dtype": "float32",
+    "range": [0.0, 1.0]
+  },
+  "window_size": 512,
+  "window_stride": 384,
+  "recommended_threshold": 0.7,
+  "training_dataset": {
+    "version": "glue-route-mask-360-v1",
+    "images": 360,
+    "routes": 3,
+    "scenarios": ["normal", "break", "wide", "narrow", "bend"],
+    "generator_config": "configs/experiments/route-mask-360.yaml"
+  },
+  "split": {
+    "train_pool_images": 288,
+    "fit_images": 259,
+    "validation_images": 29,
+    "test_images": 72,
+    "seed": 20261220,
+    "policy": "80/20 train-pool/test; validation is carved only from the 80% train pool"
+  },
+  "training": {
+    "epochs_run": 28,
+    "best_epoch": 14,
+    "early_stopped": true,
+    "threshold_selected_on_validation": 0.7
+  },
+  "frozen_test_metrics": {
+    "images": 72,
+    "dice": 0.999505182667431,
+    "iou": 0.9990110360042783,
+    "precision": 0.9996251276781649,
+    "recall": 0.9993854254519235,
+    "boundary_f1": 0.9994558444262284
+  },
+  "local_directory": "outputs/models/route_mask/route_mask_unet512_random80_seed20261220",
+  "tracked_in_git": true,
+  "tracking_policy": "included at explicit user request; other generated outputs remain ignored",
+  "files": [
+    {
+      "path": "onnx/mask.onnx",
+      "bytes": 8616847,
+      "sha256": "f2245075919c68fdefaa9a32e6d69814bbcb14cbce9e4782200cc85a08519ac2"
+    },
+    {
+      "path": "onnx/mask-model.json",
+      "bytes": 777,
+      "sha256": "036213ab79bad329eb8578fd0f1519f33763045ed214ea25ea4c709e382aed4f"
+    },
+    {
+      "path": "best.pt",
+      "bytes": 8756197,
+      "sha256": "45a4c1e873da7f71f9a5451d47d121d749338f54c717b720dd3f172826019d0a"
+    }
+  ]
+}

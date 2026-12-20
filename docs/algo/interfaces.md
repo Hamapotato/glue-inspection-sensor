@@ -102,11 +102,32 @@ result = inspector.run(image)
 ```yaml
 segmentation:
   mode: external
-  model_path: deployment/visionmaster/glue_bf2f491_inspection_v2/models/glue_bg_seg_bf2f491_real_v2_v001_Nvidia.bin
-  threshold: 0.5
+  # Windows 前端当前解释为 BF2 胶条像素分割模型路径。
+  model_path: outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/onnx/mask.onnx
+  threshold: 0.65
   morph:
     ksize: 5
     order: open-close
+
+mask_segmenter:
+  input_size: 512
+  expand_ratio: 0.25
+  min_side: 256
+  window_stride: 384
+
+rpn_locator:
+  enabled: true
+  model_path: outputs/models/rpn/bf2_f491_rpn_320_w32_e120_seed0/onnx/rpn.onnx
+  input_size: 320
+  stride: 16
+  score_threshold: 0.3
+  pre_nms_top_k: 3000
+  max_rois: 3
+  min_size_px: 8.0
+  nms_type: ciou
+  nms_iou_threshold: 0.5
+  letterbox_fill: 114
+  anchors_wh: []
 
 measure:
   mask_connectivity: 8
@@ -407,10 +428,14 @@ public sealed record InspectionBackendRequest(
 
 当前实现：
 
-- `PythonRouteInspectionBackend` 调用 `scripts/inspect_route_frame.py`；
+- `InspectionBackendRequest.TemplatePath` 为空时，
+  `PythonRouteInspectionBackend` 调用 `scripts/inspect_bf2_mask_frame.py`，
+  只返回胶条像素掩膜；携带总体模板时改为调用
+  `scripts/inspect_route_frame.py`，执行总体胶路边缘对检测；
 - 文件夹输入支持 PNG/JPG/BMP/TIFF 列表、单张点击和连续输入；
-- 界面可单独选择总体模板图片；Python 后端要求模板附近存在 `route.json`，
-  并强制校验模板 `route_id` 与样本 `route_id` 一致，拒绝混用不同模板；
+- 界面选择总体模板后会保存 `TemplatePath`，并在后续每个单帧/连续请求中携带；
+  Python 后端要求模板附近存在 `route.json`，并强制校验模板 `route_id` 与
+  样本 `route_id` 一致，拒绝混用不同模板；
 - 海康相机控制由 WPF 启动 `scripts/camera_mvs_bridge.py` 实现，MVS SDK
   采集的 Mono8 帧按 `GLUE | width:u32 | height:u32 | length:u32 | data`
   返回，并直接转换为 `MemoryImage`；
@@ -443,10 +468,55 @@ public sealed record InspectionBackendRequest(
 `127.0.0.1:5001`。`MemoryFrameReceiver`、`TcpResultReceiver` 和旧命令行参数
 作为历史兼容源码保留，不代表默认入口仍在启用 TCP。
 
-当前 Python 后端只接受生成数据集中的局部图，并从同 ID `labels` 和
-`masks/glue` 读取相机变换与真值分割掩膜。任意实拍目录或相机 `MemoryImage`
-必须等真实 `GlueSegmenter` 推理适配完成后才能完成缺陷检测。当前工控机帧会
-真实进入检测入口，但后端明确返回 `UNKNOWN` 和原因，不能回退为伪造结果。
+文件夹和相机入口按请求是否携带总体模板选择检测程序：
+
+```text
+无 TemplatePath -> inspect_bf2_mask_frame.py -> UNKNOWN / 掩膜识别
+有 TemplatePath -> inspect_route_frame.py -> 总体胶路检测
+```
+
+无模板的掩膜识别入口按模型旁 `mask-model.json` 的 `inference_mode` 选择：
+
+```text
+Bf2MaskOnnxSegmenter（默认 rpn_roi）
+原图
+  -> rpn_locator.model_path 定位 RoI
+  -> mask_segmenter 裁剪几何
+  -> segmentation.model_path 的 BF2 mask.onnx
+  -> 概率图还原
+  -> segmentation.threshold 二值化
+```
+
+```text
+RouteMaskTiledOnnxSegmenter（sliding_window）
+原图
+  -> 512×512 滑窗，window_stride=384
+  -> route mask.onnx
+  -> 重叠区域边缘加权平均
+  -> segmentation.threshold 二值化
+```
+
+无模板模式不读取总体模板或路线百分比。它只返回像素掩膜和识别证据，固定写
+`verdict=UNKNOWN`、`verdict_code=MASK_SEGMENTATION_ONLY`（无 RoI 时为
+`NO_ROI`），不能据此伪造 OK/NG。
+
+携带模板的总体胶路入口执行：
+
+```text
+原图
+  -> segmentation.model_path 的 route mask.onnx
+  -> 512×512 整图滑窗和概率拼接
+  -> 模型推荐阈值二值化为 0/255
+  -> 理论卡尺、受限位姿修正、左右边缘对和缺陷判定
+  -> OK / NG；定位或量测无效时为 UNKNOWN
+```
+
+该入口不再读取生成数据集的 `masks/glue` 标注图，也不使用
+`expected_result` 生成判定。`labels` 只提供
+`nominal_camera_transform`、`s_view_center` 等理论卡尺初始布置元数据；
+结果显式记录 `mask_generation=model_probability_threshold` 和
+`route_placement_source=labels.nominal_camera_transform`。离线评估脚本中的
+真值掩膜仍用于算法基准对照，不接入工作台检测请求。
 
 ### 8.5 后台参数页与 Python 配置覆盖
 
@@ -454,10 +524,22 @@ public sealed record InspectionBackendRequest(
 由 `scripts/backend_settings.py --schema` 从 `configs/default.yaml` 生成，
 默认值不在 WPF 源码中复制。
 
-模型路径默认指向仓库内 BF2-F491 V2 正式模型，相对路径在运行和参数页展示时
-按仓库根目录解析。若本机已有上次保存的后台参数，则优先恢复上次使用的非空
-模型路径；只有首次使用或旧记录为空时才回落到默认模型。修改其他检测参数但
-未重新选择模型时，保存会继续写入并保留当前/上次使用的模型路径。
+主模型路径默认指向仓库内 BF2-F491 像素分割模型：
+
+```text
+outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/onnx/mask.onnx
+```
+
+配套 RPN 路径由独立键 `rpn_locator.model_path` 提供，不再与掩膜模型共用
+`segmentation.model_path`。
+
+相对路径在运行和参数页展示时按仓库根目录解析。若本机已有上次保存的后台
+参数，则优先恢复上次使用的非空模型路径；只有首次使用或旧记录为空时才回落
+到默认模型。修改其他检测参数但未重新选择模型时，保存会继续写入并保留当前/
+上次使用的模型路径。
+
+Windows 前端只加载 `.onnx`。后台页会拒绝 `.rknn`，因为 RKNN 权重只能在
+安装 `librknnrt` 的 RK3588 板端运行。
 
 本机保存文件默认位于：
 
@@ -483,12 +565,27 @@ public sealed record InspectionBackendRequest(
 `PythonRouteInspectionBackend` 在文件存在时调用：
 
 ```text
-inspect_route_frame.py --settings-json <backend-settings.json>
+inspect_bf2_mask_frame.py --settings-json <backend-settings.json>
 ```
 
 Python 将非空 `model_path` 解析为绝对路径后写入 `segmentation.model_path`，将
 `pose_correction_enabled` 写入 `route_inspection.pose.enabled`，并将 `values`
-中的点号键合并到 `route_inspection`。未知键、非有限数值、越界值和不存在的
-模型文件均拒绝执行。当前真值掩膜后端不会加载分割模型；配置模型路径时结果
-必须包含 `model_loading_status=dataset_truth_mask_used_model_not_loaded` 和
-对应降级说明。
+中的点号键合并到 `rpn_locator` 或 `route_inspection`。未知键、非有限数值、
+越界值和不存在的模型文件均拒绝执行。
+
+`rpn_locator.enabled=true` 时：
+
+- BF2 掩膜入口先执行 ONNX RPN，再对每个 RoI 执行 `mask.onnx`；
+- 结果记录 `rpn_locator`、`model_loading_status=bf2_mask_onnx_loaded`、
+  阈值、前景像素数、前景比例和耗时；
+- 当前只测试识别能力，不执行模板/路线匹配和缺陷判定；无 RoI 时返回
+  `NO_ROI`，不静默改跑全图模型；
+- WPF 相机内存帧通过标准输入进入同一脚本，不在检测前写输入图片。
+
+若模型元数据为 `inference_mode=sliding_window`，入口不调用 RPN，结果记录
+`model_loading_status=route_mask_onnx_loaded`、滑窗图块数、前景和耗时。后台
+参数的 BF2/自生成样本预设会同时切换模型文件和输入数据，不混用 RPN 与滑窗；
+“生成测试集”预设进一步加载
+`outputs/synthetic/glue-route-sample-sets-v2/route-set-01/occasional`、
+`route-set-01/template/route_reference.png` 和 route `mask.onnx`，随后使用
+`inspect_route_frame.py` 的模型掩膜总体胶路检测链路。

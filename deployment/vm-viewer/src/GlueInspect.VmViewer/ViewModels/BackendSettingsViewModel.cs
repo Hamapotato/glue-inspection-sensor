@@ -75,6 +75,13 @@ public sealed class BackendNumericParameterViewModel : ObservableObject
             ValidationError = error;
             return false;
         }
+        if (Definition.DecimalPlaces == 0
+            && value != Math.Truncate(value))
+        {
+            error = "请输入整数";
+            ValidationError = error;
+            return false;
+        }
         if (value < Definition.Minimum || value > Definition.Maximum)
         {
             error = $"允许范围：{Format(Definition.Minimum)}～"
@@ -134,6 +141,9 @@ public sealed class BackendSettingsViewModel : ObservableObject
     private readonly BackendSettingsStore _store;
     private readonly Func<CancellationToken, Task<BackendSettingsSchema>>
         _schemaLoader;
+    private readonly string? _workspaceRoot;
+    private readonly Func<string, Task>? _switchInputFolder;
+    private readonly Func<string?, Task>? _selectTemplate;
     private BackendSettingsSchema? _schema;
     private readonly Dictionary<string, BackendNumericParameterViewModel>
         _parameterByKey = new(StringComparer.Ordinal);
@@ -144,13 +154,21 @@ public sealed class BackendSettingsViewModel : ObservableObject
     private bool _isBusy;
     private bool _isReady;
     private string _status = "正在读取后台参数定义…";
+    private string _activeInputPresetText = "当前测试对象：等待加载输入";
+    private string _activeInputPresetId = "";
 
     public BackendSettingsViewModel(
         BackendSettingsStore store,
-        Func<CancellationToken, Task<BackendSettingsSchema>> schemaLoader)
+        Func<CancellationToken, Task<BackendSettingsSchema>> schemaLoader,
+        string? workspaceRoot = null,
+        Func<string, Task>? switchInputFolder = null,
+        Func<string?, Task>? selectTemplate = null)
     {
         _store = store;
         _schemaLoader = schemaLoader;
+        _workspaceRoot = workspaceRoot;
+        _switchInputFolder = switchInputFolder;
+        _selectTemplate = selectTemplate;
 
         OpenCommand = new RelayCommand(() => IsOpen = true);
         CloseCommand = new RelayCommand(() => IsOpen = false);
@@ -166,6 +184,17 @@ public sealed class BackendSettingsViewModel : ObservableObject
         RestoreDefaultModelPathCommand = new RelayCommand(
             RestoreDefaultModelPath,
             () => IsReady && !IsBusy);
+        SwitchToBf2Command = new RelayCommand(
+            () => _ = SwitchInputPresetAsync(ViewerInputPresets.Bf2Id),
+            () => CanSwitchInputPreset(ViewerInputPresets.Bf2Id));
+        SwitchToSyntheticSamplesCommand = new RelayCommand(
+            () => _ = SwitchInputPresetAsync(ViewerInputPresets.SyntheticId),
+            () => CanSwitchInputPreset(ViewerInputPresets.SyntheticId));
+        SwitchToGeneratedTestSetCommand = new RelayCommand(
+            () => _ = SwitchInputPresetAsync(
+                ViewerInputPresets.GeneratedTestSetId),
+            () => CanSwitchInputPreset(
+                ViewerInputPresets.GeneratedTestSetId));
     }
 
     public ObservableCollection<BackendParameterGroupViewModel> Groups { get; }
@@ -177,6 +206,9 @@ public sealed class BackendSettingsViewModel : ObservableObject
     public RelayCommand RestoreDefaultsCommand { get; }
     public RelayCommand BrowseModelPathCommand { get; }
     public RelayCommand RestoreDefaultModelPathCommand { get; }
+    public RelayCommand SwitchToBf2Command { get; }
+    public RelayCommand SwitchToSyntheticSamplesCommand { get; }
+    public RelayCommand SwitchToGeneratedTestSetCommand { get; }
 
     public bool IsOpen
     {
@@ -213,6 +245,21 @@ public sealed class BackendSettingsViewModel : ObservableObject
         get => _status;
         private set => SetProperty(ref _status, value);
     }
+
+    public string ActiveInputPresetText
+    {
+        get => _activeInputPresetText;
+        private set => SetProperty(ref _activeInputPresetText, value);
+    }
+
+    public bool IsBf2PresetActive =>
+        _activeInputPresetId == ViewerInputPresets.Bf2Id;
+
+    public bool IsSyntheticPresetActive =>
+        _activeInputPresetId == ViewerInputPresets.SyntheticId;
+
+    public bool IsGeneratedTestSetPresetActive =>
+        _activeInputPresetId == ViewerInputPresets.GeneratedTestSetId;
 
     public string ModelPath
     {
@@ -263,8 +310,11 @@ public sealed class BackendSettingsViewModel : ObservableObject
             }
 
             var loadedSavedSettings = false;
+            var ignoredLegacyModelPath = false;
             if (saved is not null)
             {
+                ignoredLegacyModelPath = IsLegacyNonMaskModelPath(
+                    saved.ModelPath);
                 loadedSavedSettings = ApplySnapshot(saved);
                 if (!loadedSavedSettings)
                 {
@@ -275,7 +325,10 @@ public sealed class BackendSettingsViewModel : ObservableObject
             IsReady = true;
             Status = loadWarning
                 ?? (loadedSavedSettings
-                    ? "已恢复上次保存的后台参数"
+                    ? ignoredLegacyModelPath
+                        ? "已恢复其他后台参数；旧 RPN/VM 模型路径已忽略，"
+                            + "当前使用 BF2 mask.onnx 默认模型"
+                        : "已恢复上次保存的后台参数"
                     : "当前使用配置初始值；修改后点击“保存并应用”");
             RefreshModelPathStatus();
         }
@@ -315,6 +368,7 @@ public sealed class BackendSettingsViewModel : ObservableObject
             return false;
 
         ModelPath = string.IsNullOrWhiteSpace(snapshot.ModelPath)
+            || IsLegacyNonMaskModelPath(snapshot.ModelPath)
             ? DefaultModelPath
             : snapshot.ModelPath;
         PoseCorrectionEnabled = snapshot.PoseCorrectionEnabled;
@@ -339,18 +393,224 @@ public sealed class BackendSettingsViewModel : ObservableObject
         Status = "已恢复配置初始值；点击“保存并应用”后生效";
     }
 
+    /// <summary>由输入控制端在每次成功加载目录后同步当前数据集预设。</summary>
+    public void TrackActiveInputFolder(string folder)
+    {
+        var presetId = ViewerInputPresets.MatchId(_workspaceRoot, folder);
+        _activeInputPresetId = presetId ?? "";
+        RaisePropertyChanged(nameof(IsBf2PresetActive));
+        RaisePropertyChanged(nameof(IsSyntheticPresetActive));
+        RaisePropertyChanged(nameof(IsGeneratedTestSetPresetActive));
+        ActiveInputPresetText = presetId switch
+        {
+            ViewerInputPresets.Bf2Id =>
+                "当前测试对象：BF2-F491 实拍样本（模型 BF2 mask.onnx）",
+            ViewerInputPresets.SyntheticId =>
+                "当前测试对象：自生成胶路样本（模型 route mask.onnx）",
+            ViewerInputPresets.GeneratedTestSetId =>
+                "当前测试对象：生成测试集 route-set-01 / occasional"
+                + "（route 模型掩膜 + 总体胶路检测）",
+            _ => "当前测试对象：自定义样本文件夹",
+        };
+    }
+
+    private bool CanSwitchInputPreset(string presetId)
+    {
+        if (!IsReady || IsBusy || _switchInputFolder is null)
+            return false;
+        var folder = ResolveInputPresetFolder(presetId);
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+            return false;
+        var template = ResolveInputPresetTemplatePath(presetId);
+        return presetId != ViewerInputPresets.GeneratedTestSetId
+            || !string.IsNullOrWhiteSpace(template)
+                && File.Exists(template);
+    }
+
+    private async Task SwitchInputPresetAsync(string presetId)
+    {
+        if (!IsReady || IsBusy || _switchInputFolder is null)
+            return;
+
+        var folder = ResolveInputPresetFolder(presetId);
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
+        {
+            Status = presetId switch
+            {
+                ViewerInputPresets.Bf2Id =>
+                    "BF2 实拍样本目录不存在，请检查仓库资产",
+                ViewerInputPresets.SyntheticId =>
+                    "自生成样本目录不存在，请先运行样本生成脚本",
+                ViewerInputPresets.GeneratedTestSetId =>
+                    "生成测试集目录不存在，请先运行样本生成脚本",
+                _ => "预设目录不存在",
+            };
+            return;
+        }
+
+        FolderImageListing listing;
+        try
+        {
+            listing = FolderImageCatalog.Open(folder);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"扫描预设样本目录失败：{ex.Message}";
+            return;
+        }
+        if (listing.ImagePaths.Count == 0)
+        {
+            Status = presetId switch
+            {
+                ViewerInputPresets.Bf2Id =>
+                    "BF2 预设目录中没有可检测图像",
+                ViewerInputPresets.SyntheticId =>
+                    "自生成样本预设中没有可检测的 frames 原图",
+                ViewerInputPresets.GeneratedTestSetId =>
+                    "生成测试集 occasional 中没有可检测的 frames 原图",
+                _ => "预设目录中没有可检测图像",
+            };
+            return;
+        }
+
+        var presetTemplatePath = ResolveInputPresetTemplatePath(presetId);
+        if (presetId == ViewerInputPresets.GeneratedTestSetId
+            && (string.IsNullOrWhiteSpace(presetTemplatePath)
+                || !File.Exists(presetTemplatePath)))
+        {
+            Status = "生成测试集配套总体模板不存在";
+            return;
+        }
+        var presetModelPath = ResolveInputPresetModelPath(presetId);
+        if (string.IsNullOrWhiteSpace(presetModelPath)
+            || !File.Exists(presetModelPath))
+        {
+            Status = presetId switch
+            {
+                ViewerInputPresets.Bf2Id => "BF2 默认掩膜模型不存在",
+                ViewerInputPresets.SyntheticId =>
+                    "自生成胶路模型不存在，请先完成训练和 ONNX 导出",
+                ViewerInputPresets.GeneratedTestSetId =>
+                    "生成测试集使用的胶路模型不存在，请先完成训练和 ONNX 导出",
+                _ => "预设模型不存在",
+            };
+            return;
+        }
+        var previousModelPath = ModelPath;
+        ModelPath = presetModelPath;
+        if (!TryCreateSnapshot(out var snapshot, out var error))
+        {
+            ModelPath = previousModelPath;
+            Status = $"无法应用预设：{error}";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _store.SaveAsync(snapshot);
+            ModelPath = snapshot.ModelPath ?? DefaultModelPath;
+            await _switchInputFolder(folder);
+            if (_selectTemplate is not null)
+                await _selectTemplate(presetTemplatePath);
+            TrackActiveInputFolder(folder);
+            Status = presetId switch
+            {
+                ViewerInputPresets.Bf2Id =>
+                    $"已一键切换到 BF2-F491 实拍样本 · "
+                    + $"{listing.ImagePaths.Count} 张；"
+                    + "模型已恢复为 BF2 mask.onnx；无模板掩膜识别",
+                ViewerInputPresets.SyntheticId =>
+                    $"已一键切换到自生成胶路样本 · "
+                    + $"{listing.ImagePaths.Count} 张；"
+                    + "模型已切换为 route mask.onnx；无模板掩膜识别",
+                ViewerInputPresets.GeneratedTestSetId =>
+                    $"已一键切换到生成测试集 occasional · "
+                    + $"{listing.ImagePaths.Count} 张；"
+                    + "已选择 route-set-01 总体模板；"
+                    + "点击图片或从头连续执行将用模型掩膜运行总体胶路检测",
+                _ => "已切换输入预设",
+            };
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"切换输入预设失败：{ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private string? ResolveInputPresetFolder(string presetId) =>
+        presetId switch
+        {
+            ViewerInputPresets.Bf2Id =>
+                ViewerInputPresets.ResolveBf2Folder(_workspaceRoot),
+            ViewerInputPresets.SyntheticId =>
+                ViewerInputPresets.ResolveSyntheticSamplesFolder(_workspaceRoot),
+            ViewerInputPresets.GeneratedTestSetId =>
+                ViewerInputPresets.ResolveGeneratedTestSetFolder(_workspaceRoot),
+            _ => null,
+        };
+
+    private string? ResolveInputPresetModelPath(string presetId) =>
+        presetId switch
+        {
+            ViewerInputPresets.Bf2Id => DefaultModelPath,
+            ViewerInputPresets.SyntheticId =>
+                ViewerInputPresets.ResolveSyntheticMaskModel(_workspaceRoot),
+            ViewerInputPresets.GeneratedTestSetId =>
+                ViewerInputPresets.ResolveSyntheticMaskModel(_workspaceRoot),
+            _ => null,
+        };
+
+    private string? ResolveInputPresetTemplatePath(string presetId) =>
+        presetId == ViewerInputPresets.GeneratedTestSetId
+            ? ViewerInputPresets.ResolveGeneratedTestSetTemplate(_workspaceRoot)
+            : null;
+
     private async Task SaveAsync()
     {
         if (!IsReady || IsBusy)
             return;
 
+        if (!TryCreateSnapshot(out var snapshot, out var error))
+        {
+            Status = error;
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            await _store.SaveAsync(snapshot);
+            ModelPath = snapshot.ModelPath ?? DefaultModelPath;
+            Status = $"参数已保存并应用到后续检测 · {DateTime.Now:HH:mm:ss}";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Status = $"保存后台参数失败：{ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private bool TryCreateSnapshot(
+        out BackendSettingsSnapshot snapshot,
+        out string error)
+    {
+        snapshot = null!;
+        error = "";
         var values = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var item in _parameterByKey)
         {
-            if (!item.Value.TryGetValue(out var value, out var error))
+            if (!item.Value.TryGetValue(out var value, out var valueError))
             {
-                Status = $"参数“{item.Value.Label}”无效：{error}";
-                return;
+                error = $"参数“{item.Value.Label}”无效：{valueError}";
+                return false;
             }
             values[item.Key] = value;
         }
@@ -360,8 +620,8 @@ public sealed class BackendSettingsViewModel : ObservableObject
             >= values[
                 "route_inspection.decide.width_high_ratio"])
         {
-            Status = "“过窄判定下限比”必须小于“过宽判定上限比”";
-            return;
+            error = "“过窄判定下限比”必须小于“过宽判定上限比”";
+            return false;
         }
 
         var modelPathText = string.IsNullOrWhiteSpace(ModelPath)
@@ -379,48 +639,44 @@ public sealed class BackendSettingsViewModel : ObservableObject
                     or NotSupportedException
                     or PathTooLongException)
             {
-                Status = $"模型路径无效：{ex.Message}";
-                return;
+                error = $"模型路径无效：{ex.Message}";
+                return false;
             }
             if (!File.Exists(normalizedModelPath))
             {
-                Status = $"模型文件不存在：{normalizedModelPath}";
-                return;
+                error = $"模型文件不存在：{normalizedModelPath}";
+                return false;
+            }
+            if (!string.Equals(
+                    Path.GetExtension(normalizedModelPath),
+                    ".onnx",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                error =
+                    "Windows 识别前端只加载 ONNX 掩膜模型；"
+                    + "RKNN 文件仅供 RK3588 板端使用";
+                return false;
             }
         }
 
-        IsBusy = true;
-        try
+        snapshot = new BackendSettingsSnapshot
         {
-            await _store.SaveAsync(
-                new BackendSettingsSnapshot
-                {
-                    SchemaVersion = 1,
-                    ModelPath = normalizedModelPath,
-                    PoseCorrectionEnabled = PoseCorrectionEnabled,
-                    Values = values,
-                });
-            ModelPath = normalizedModelPath ?? DefaultModelPath;
-            Status = $"参数已保存并应用到后续检测 · {DateTime.Now:HH:mm:ss}";
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Status = $"保存后台参数失败：{ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-        }
+            SchemaVersion = 1,
+            ModelPath = normalizedModelPath,
+            PoseCorrectionEnabled = PoseCorrectionEnabled,
+            Values = values,
+        };
+        return true;
     }
 
     private void BrowseModelPath()
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择胶条分割模型文件",
+            Title = "选择 BF2 胶条像素分割模型（Windows 使用 ONNX）",
             Filter =
-                "模型文件 (*.onnx;*.pt;*.pth;*.bin;*.engine)|"
-                + "*.onnx;*.pt;*.pth;*.bin;*.engine|"
+                "ONNX 分割模型 (*.onnx)|*.onnx|"
+                + "RK3588 部署模型 (*.rknn)|*.rknn|"
                 + "所有文件 (*.*)|*.*",
             CheckFileExists = true,
             Multiselect = false,
@@ -433,6 +689,28 @@ public sealed class BackendSettingsViewModel : ObservableObject
     {
         ModelPath = DefaultModelPath;
         Status = "已填入默认模型路径；点击“保存并应用”后生效";
+    }
+
+    private static bool IsLegacyNonMaskModelPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        var path = value.Trim();
+        var fileName = Path.GetFileName(path);
+        if (fileName.Equals("rpn.onnx", StringComparison.OrdinalIgnoreCase)
+            || fileName.Equals(
+                "rpn-static.onnx",
+                StringComparison.OrdinalIgnoreCase)
+            || fileName.Equals(
+                "rpn-fp16.rknn",
+                StringComparison.OrdinalIgnoreCase)
+            || fileName.Equals(
+                "rpn-int8.rknn",
+                StringComparison.OrdinalIgnoreCase))
+            return true;
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".bin", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".rknn", StringComparison.OrdinalIgnoreCase);
     }
 
     private void RefreshModelPathStatus()
@@ -448,6 +726,16 @@ public sealed class BackendSettingsViewModel : ObservableObject
         if (!File.Exists(modelPath))
         {
             ModelPathStatus = "模型文件不存在；保存前请重新选择";
+            return;
+        }
+        if (!string.Equals(
+                Path.GetExtension(modelPath),
+                ".onnx",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            ModelPathStatus =
+                "当前 Windows 前端不能运行该格式；请选择 mask.onnx"
+                + "（RKNN 仅用于 RK3588 板端）";
             return;
         }
         ModelPathStatus = string.Equals(
@@ -467,5 +755,8 @@ public sealed class BackendSettingsViewModel : ObservableObject
         RestoreDefaultsCommand.Refresh();
         BrowseModelPathCommand.Refresh();
         RestoreDefaultModelPathCommand.Refresh();
+        SwitchToBf2Command.Refresh();
+        SwitchToSyntheticSamplesCommand.Refresh();
+        SwitchToGeneratedTestSetCommand.Refresh();
     }
 }

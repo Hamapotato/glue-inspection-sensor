@@ -4,6 +4,108 @@
 > 主线：胶条分割模型 + 旋转扫描矩形 + 边缘中点曲线
 > 当前分支新增：脱离 VM 的总体标准胶路 + 动态理论卡尺 + 边缘对原型
 
+## 0. 2026-12-19 BF2-F491 无模板掩膜识别与模型归档
+
+### 0.0 后台数据预设快速切换
+
+- 后台参数页顶部新增“一键切换到 BF2”和“一键切换到自生成样本”；
+- BF2 预设加载仓库内 123 张实拍 JPG 和 BF2 `mask.onnx`，继续使用 RPN RoI；
+- 新生成三条总体路线共 360 张带掩膜局部图，每张路线 120 张、每张路线正常
+  48 张、断胶/过宽/过窄/弯曲各 18 张；80/20 分层划分得到 288 张训练池与
+  72 张冻结测试集，训练池内固定 29 张验证集。验证集只用于早停与阈值选择；
+- 使用 MobileNetV3-Small U-Net、512×512 原尺度正负图块训练，导出 route
+  `mask.onnx`；自生成样本预设同时切换 360 张输入图和 route 模型，并按模型
+  元数据使用步距 384 的整图滑窗，不错误复用 BF2 RPN；
+- 合成测试集 72 张 Dice `0.9995`、IoU `0.9990`；仅证明合成生成器、训练和
+  推理闭环自洽，明确 `acceptance_eligible=false`；
+- 输入目录从 BF2/自生成预设切换后会在重启时恢复上次选择；仅当没有有效恢复
+  路径时才回落到默认 BF2 目录；
+
+### 0.0.1 生成测试集预设与模型掩膜总体胶路检测
+
+- 后台参数页新增“一键切换到生成测试集”，默认加载
+  `outputs/synthetic/glue-route-sample-sets-v2/route-set-01/occasional`
+  的 21 张 `frames` 原图，并自动选择
+  `route-set-01/template/route_reference.png` 和 route `mask.onnx`；
+- 工作台检测请求现在实际携带已选 `TemplatePath`；无模板时仍调用
+  `inspect_bf2_mask_frame.py` 只显示像素识别结果，有模板时调用
+  `inspect_route_frame.py` 执行理论卡尺、受限位姿、边缘对和缺陷判定；
+- `inspect_route_frame.py` 已移除 `masks/glue` 标注图读取。route `mask.onnx`
+  的整图滑窗概率图按模型推荐阈值 0.70 二值化后直接送入检测器；
+  `labels` 仅提供 `nominal_camera_transform` 和 `s_view_center` 等卡尺初始
+  布置元数据，不使用 `expected_result` 生成判定；
+- 结果显式记录
+  `segmentation_source=route_mask_unet_tiled512_onnx`、
+  `mask_generation=model_probability_threshold` 和
+  `route_placement_source=labels.nominal_camera_transform`，不再出现
+  `dataset_truth_mask`；
+- 本机实测 occasional 21 张：正常 15、断胶 2、弯曲 2、过窄 1、过宽 1，
+  模型掩膜主类别 21/21 匹配；仍为合成数据链路验证，
+  `acceptance_eligible=false`，不能代替真实相机或产线验收。
+
+### 0.0.2 模型权重入库
+
+- 按用户明确要求，将 BF2 掩膜 `mask.onnx`、route 掩膜 `mask.onnx` 与
+  `best.pt`、RPN 的动态/静态 ONNX 和 FP16/INT8 RKNN 共 7 个模型文件直接
+  纳入 Git；总大小约 42 MB，单文件均低于 GitHub 100 MB 限制；
+- 权重保持 `outputs/models/` 原相对路径不变，克隆仓库后前端配置和预设路径
+  可直接加载；其余 `outputs/` 生成结果继续忽略；
+- 模型 manifest 增补 `tracked_in_git=true`，原有字节数和 SHA-256 追溯信息
+  保持不变。合成 route 模型仍不能作为真实产线验收模型。
+
+### 0.1 当前前端接入
+
+- 工作台默认模型改为
+  `outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/onnx/mask.onnx`，
+  RPN 路径拆到 `rpn_locator.model_path`；
+- 默认输入改为 BF2-F491 真实数据目录下 123 张原始 JPG；界面移除模板选择，
+  启动恢复和检测请求均不再携带总体模板；
+- 推理按训练口径执行：RPN RoI → 25% 扩展裁剪 → 512×512 →
+  `mask.onnx` → 原图坐标概率还原 → `0.65` 二值化，多个 RoI 取逐像素最大；
+- 原图、BF2 识别叠加图和二值胶条掩膜三图进入现有前端；识别链路固定
+  `UNKNOWN / MASK_SEGMENTATION_ONLY`，无 RoI 时 `NO_ROI`，不伪造 OK/NG；
+- 工控机相机 MVS 内存帧复用同一入口，由标准输入传入像素；模板和路线功能
+  的旧脚本保留用于离线对照；
+- 2026-12-19 验证：Python 78 项测试通过；WPF Release 0 警告、0 错误且冒烟
+  通过；BF2 单张实图跑通并输出原图尺寸二值掩膜。单图前景比例和耗时仅为
+  本机运行观测，不是冻结测试集或产线指标。
+
+### 0.2 胶条像素分割模型
+
+- 将用户新训练的 `mask.onnx` 和导出元数据 `mask-model.json` 剪切到 Git
+  忽略的 `outputs/models/mask/bf2_f491_mask_unet_roi512_random80_seed20261220/onnx/`，
+  规范名称、字节数、SHA-256、输入输出和推荐阈值写入
+  `deployment/models/mask/.../manifest.json` 与说明文档；
+- ONNX Runtime 实际加载和零输入前向确认输入为
+  `image [1,1,512,512] float32`，输出为
+  `mask_probability [1,1,512,512] float32`；推荐二值化阈值为 `0.65`；
+  这只是一次模型可加载性检查，不是精度或产线验收；
+- 模型职责是 BF2 胶条像素分割；现已接入当前前端无模板识别测试链路；
+- 源目录只移除本次指定的 `onnx/mask.onnx` 和 `onnx/mask-model.json`；
+  同一次训练目录中的 `best.pt`、指标和叠加图未移动或删除。
+
+### 0.3 RPN 权重取回与前端接入
+
+- 从用户提供的迁移文件取回 BF2-F491 RPN 的动态 ONNX、静态 ONNX、FP16 RKNN
+  和 INT8 RKNN；四个文件大小与 SHA-256 记录到
+  `deployment/models/rpn/bf2_f491_rpn_320_w32_e120_seed0/manifest.json`，
+  二进制放在 Git 忽略的 `outputs/models/rpn/.../`；
+- Windows 识别前端默认模型改为 `onnx/rpn.onnx`，加载 `[N,1,320,320]` 输入、
+  3600 个 anchor、Sigmoid 解码与 CIoU-NMS；RKNN 只保留给 RK3588 板端，
+  Windows 后台页会明确拒绝；
+- 文件夹样本检测在原有边缘对链路前执行 RPN，把 RoI 框叠加到处理图，并把
+  `rpn_locator`、最高置信度、耗时和 `rpn_onnx_loaded` 写入结果；
+- 相机内存帧由 WPF 通过标准输入送入 Python，不在检测前写输入图片。当前没有
+  可用于实拍帧的胶条像素分割模型，因此 RPN 定位成功时固定返回
+  `UNKNOWN / RPN_ROI_ONLY`，只显示 RoI，不伪造 OK/NG；
+- 本机对同一张 BF2-F491 实拍图分别运行动态与静态 ONNX，输出同一 RoI，置信度
+  约 `0.9084`，CPU 定位耗时约 3～4 ms；该结果仅用于解码与模型路径自洽冒烟，
+  不是精度或产线节拍验收；
+- 后台参数页新增 RPN 置信度阈值、最小 RoI 边长、NMS 前候选数、最终 RoI 数和
+  CIoU-NMS 阈值；本轮收到的文件不包含 `best.pt`；
+- 核心边界不变：RPN 输出的是定位框，不是像素掩膜。完整 OK/NG 相机检测仍需
+  取得能输出胶条掩膜并在当前前端可加载的模型。
+
 ## 1. 2026-12-20 相机电脑控制与工控机触发模式
 
 - 新增 [相机电脑控制与工控机触发方案](camera-control-modes-plan.md)，冻结两种
@@ -68,7 +170,8 @@
   平移/旋转修正范围、内点门槛，以及过窄、过宽、位置偏移和阶跃 NG 阈值；
 - 参数定义与默认值由 `scripts/backend_settings.py --schema` 从
   `configs/default.yaml` 读取，WPF 不复制业务阈值；
-- 模型路径默认指向仓库内 BF2-F491 V2 正式模型；已保存的非空路径优先恢复，
+- 模型路径默认指向仓库内 BF2-F491 V2 正式模型（后续由 R-14 切换为 RPN
+  ONNX）；已保存的非空路径优先恢复，
   未修改模型路径而保存其他参数时继续保留上次使用的模型；
 - 修改结果原子保存到当前用户的
   `%LOCALAPPDATA%\GlueInspect\backend-settings.json`，随后每次 Python 检测

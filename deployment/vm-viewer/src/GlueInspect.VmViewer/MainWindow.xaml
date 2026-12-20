@@ -41,9 +41,9 @@
                                    Style="{StaticResource Hint}" HorizontalAlignment="Right" />
                     </DockPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                        <TextBlock Text="本地模板 / 样本文件夹 / 自研后端" Foreground="#75DDF7"
+                        <TextBlock Text="胶条图像 / 定位区域 / 掩膜 ONNX" Foreground="#75DDF7"
                                    FontSize="12" FontWeight="SemiBold" />
-                        <TextBlock Text="  ·  OK 不落盘  ·  NG 保存图像与结果  ·  "
+                        <TextBlock Text="  ·  无模板仅识别胶条掩膜  ·  有模板执行总体胶路检测  ·  "
                                    Style="{StaticResource Hint}" />
                         <TextBlock Text="{Binding HistoryFolder}" Style="{StaticResource Hint}"
                                    TextTrimming="CharacterEllipsis" MaxWidth="500" />
@@ -55,7 +55,7 @@
                             Command="{Binding BackendSettings.OpenCommand}"
                             Style="{StaticResource PrimaryButton}"
                             Padding="13,7" Margin="0,0,10,0"
-                            ToolTip="进入模型路径与边缘对检测参数后台页面"
+                            ToolTip="进入胶条掩膜模型路径与参数后台页面"
                             AutomationProperties.Name="进入后台参数页面" />
                     <Border Background="{StaticResource PanelRaisedBrush}"
                             BorderBrush="{StaticResource LineBrush}"
@@ -105,7 +105,7 @@
 
                     <StackPanel Margin="14,10,14,4">
                         <TextBlock Text="输入控制台" Style="{StaticResource SectionTitle}" />
-                        <TextBlock Text="选择图片后送入自研缺陷检测系统"
+                        <TextBlock Text="选择图片，按当前模板和模型执行检测"
                                    Style="{StaticResource Hint}"
                                    FontSize="11" Margin="0,2,0,0" />
                     </StackPanel>
@@ -189,8 +189,8 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="170" />
+                            <RowDefinition Height="*" MinHeight="170" />
                         </Grid.RowDefinitions>
 
                         <Grid>
@@ -199,40 +199,48 @@
                                 <ColumnDefinition Width="6" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button Content="选择总体模板"
-                                    Command="{Binding Controller.SelectTemplateCommand}"
+                            <Button Content="选择图像文件夹"
+                                    Command="{Binding Controller.OpenFolderCommand}"
                                     Style="{StaticResource PrimaryButton}"
                                     Padding="8,8" />
-                            <Button Grid.Column="2" Content="选择样本文件夹"
-                                    Command="{Binding Controller.OpenFolderCommand}"
+                            <Button Grid.Column="2"
+                                    Content="选择总体模板"
+                                    Command="{Binding Controller.SelectTemplateCommand}"
                                     Style="{StaticResource ToolButton}"
                                     Padding="8,8" />
                         </Grid>
 
                         <Border Grid.Row="1" Background="#0E141C"
                                 BorderBrush="#273340" BorderThickness="1"
-                                CornerRadius="7" Padding="9,7" Margin="0,8,0,0"
-                                MaxHeight="150">
+                                CornerRadius="7" Padding="8,5" Margin="0,6,0,0">
                             <StackPanel>
-                                <TextBlock Text="{Binding Controller.TemplateName}"
-                                           Foreground="#75DDF7" FontSize="12"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Controller.TemplatePath}"
-                                           Style="{StaticResource Hint}"
-                                           FontSize="10" Margin="0,2,0,0"
-                                           TextWrapping="Wrap" MaxHeight="32" />
-                                <TextBlock Text="{Binding Controller.TemplateStatus}"
-                                           Foreground="#A8B3C1" FontSize="10"
-                                           TextWrapping="Wrap" Margin="0,3,0,6" />
+                                <TextBlock Text="{Binding Controller.BackendName}"
+                                           Foreground="#75DDF7" FontSize="11"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
                                 <Border Height="1" Background="#273340"
-                                        Margin="0,0,0,6" />
+                                        Margin="0,4,0,4" />
+                                <TextBlock Text="{Binding Controller.TemplateName}"
+                                           Foreground="#8FE7C2" FontSize="10"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Controller.TemplatePath}" />
+                                <TextBlock Text="{Binding Controller.TemplateStatus}"
+                                           Style="{StaticResource Hint}"
+                                           FontSize="9"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,1,0,0" />
+                                <Border Height="1" Background="#273340"
+                                        Margin="0,4,0,4" />
                                 <TextBlock Text="{Binding Controller.FolderSummary}"
-                                           Foreground="#DDE6F0" FontSize="12"
-                                           FontWeight="SemiBold" />
+                                           Foreground="#DDE6F0" FontSize="11"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="{Binding Controller.FolderPath}"
                                            Style="{StaticResource Hint}"
-                                           FontSize="10" Margin="0,3,0,0"
-                                           TextWrapping="Wrap" MaxHeight="44" />
+                                           FontSize="9" Margin="0,1,0,0"
+                                           TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Controller.FolderPath}" />
                             </StackPanel>
                         </Border>
 
@@ -260,7 +268,7 @@
                             <TextBlock Text="第 1 张 → 最后一张 · 无间隔"
                                        Style="{StaticResource Hint}"
                                        VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="检测当前"
+                            <Button Grid.Column="1" Content="识别当前"
                                     Command="{Binding Controller.InspectCurrentCommand}"
                                     Style="{StaticResource ToolButton}"
                                     Padding="8,5" />
@@ -268,8 +276,13 @@
 
                         <Border Grid.Row="4" Background="#111920"
                                 BorderBrush="#263341" BorderThickness="1"
-                                CornerRadius="7" Padding="9,7" Margin="0,8,0,8">
-                            <StackPanel>
+                                CornerRadius="7" Padding="8,6" Margin="0,6,0,6">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
                                 <DockPanel>
                                     <TextBlock Text="当前输入" Style="{StaticResource Hint}" />
                                     <TextBlock DockPanel.Dock="Right"
@@ -277,27 +290,36 @@
                                                Foreground="#75DDF7" FontSize="11"
                                                FontWeight="SemiBold" />
                                 </DockPanel>
-                                <TextBlock Text="{Binding Controller.SelectedResult}"
-                                           Foreground="#E8EDF4" FontSize="11"
-                                           TextWrapping="Wrap" Margin="0,4,0,0" />
-                                <TextBlock Text="{Binding Controller.Status}"
-                                           Style="{StaticResource Hint}"
-                                           FontSize="10" TextWrapping="Wrap"
-                                           Margin="0,3,0,0" />
-                                <Border Height="1" Background="#273340"
-                                        Margin="0,7,0,7" />
-                                <TextBlock Text="人工确认结果"
-                                           Foreground="#75DDF7" FontSize="11"
-                                           FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding Controller.ReviewDecisionText}"
-                                           Foreground="#E8EDF4" FontSize="10"
-                                           TextWrapping="Wrap"
-                                           Margin="0,4,0,0" />
-                                <TextBlock Text="{Binding Controller.ReviewStatus}"
-                                           Style="{StaticResource Hint}"
-                                           FontSize="10" TextWrapping="Wrap"
-                                           Margin="0,3,0,6" />
-                                <Grid>
+                                <ScrollViewer Grid.Row="1"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              Margin="0,3,0,5">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Controller.SelectedResult}"
+                                                   Foreground="#E8EDF4" FontSize="10"
+                                                   TextWrapping="Wrap"
+                                                   ToolTip="{Binding Controller.SelectedResult}" />
+                                        <TextBlock Text="{Binding Controller.Status}"
+                                                   Style="{StaticResource Hint}"
+                                                   FontSize="9" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0"
+                                                   ToolTip="{Binding Controller.Status}" />
+                                        <Border Height="1" Background="#273340"
+                                                Margin="0,5,0,5" />
+                                        <TextBlock Text="人工确认结果"
+                                                   Foreground="#75DDF7" FontSize="10"
+                                                   FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding Controller.ReviewDecisionText}"
+                                                   Foreground="#E8EDF4" FontSize="9"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding Controller.ReviewStatus}"
+                                                   Style="{StaticResource Hint}"
+                                                   FontSize="9" TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <Grid Grid.Row="2">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="6" />
@@ -309,7 +331,7 @@
                                             Background="#173E35"
                                             BorderBrush="#2D8068"
                                             Foreground="#BFF7E4"
-                                            Padding="6,7" />
+                                            Padding="6,5" />
                                     <Button Grid.Column="2"
                                             Content="确认不通过"
                                             Command="{Binding Controller.RejectReviewCommand}"
@@ -317,14 +339,14 @@
                                             Background="#3A1D23"
                                             BorderBrush="#873747"
                                             Foreground="#FFC0CA"
-                                            Padding="6,7" />
+                                            Padding="6,5" />
                                 </Grid>
-                            </StackPanel>
+                            </Grid>
                         </Border>
 
                         <DockPanel Grid.Row="5" Margin="2,0,2,5">
                             <TextBlock Text="图片列表" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="  单击即输入"
+                            <TextBlock Text="  单击即识别"
                                        Style="{StaticResource Hint}"
                                        VerticalAlignment="Center" />
                         </DockPanel>
@@ -449,10 +471,22 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Background="#0E141C"
-                                    BorderBrush="#273340" BorderThickness="1"
+                            <Border BorderThickness="1"
                                     CornerRadius="7" Padding="9,8"
                                     Margin="0,8,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#0E141C" />
+                                        <Setter Property="BorderBrush" Value="#273340" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CameraControl.IsComputerModeActive}"
+                                                         Value="True">
+                                                <Setter Property="Background" Value="#10202A" />
+                                                <Setter Property="BorderBrush" Value="#2E7894" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <StackPanel>
                                     <TextBlock Text="电脑控制模式"
                                                Style="{StaticResource SectionTitle}" />
@@ -468,13 +502,45 @@
                                         </Grid.ColumnDefinitions>
                                         <Button Content="拍摄一帧"
                                                 Command="{Binding CameraControl.CaptureSingleCommand}"
-                                                Style="{StaticResource PrimaryButton}"
-                                                Padding="7,8" />
+                                                Padding="7,8">
+                                            <Button.Style>
+                                                <Style TargetType="Button"
+                                                       BasedOn="{StaticResource ToolButton}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CameraControl.IsSingleFrameCaptureActive}"
+                                                                     Value="True">
+                                                            <Setter Property="Background"
+                                                                    Value="{StaticResource AccentDarkBrush}" />
+                                                            <Setter Property="BorderBrush"
+                                                                    Value="#2E7894" />
+                                                            <Setter Property="FontWeight"
+                                                                    Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                         <Button Grid.Column="2"
                                                 Content="开始连续拍摄"
                                                 Command="{Binding CameraControl.StartContinuousCommand}"
-                                                Style="{StaticResource ToolButton}"
-                                                Padding="7,8" />
+                                                Padding="7,8">
+                                            <Button.Style>
+                                                <Style TargetType="Button"
+                                                       BasedOn="{StaticResource ToolButton}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CameraControl.IsContinuousCaptureActive}"
+                                                                     Value="True">
+                                                            <Setter Property="Background"
+                                                                    Value="{StaticResource AccentDarkBrush}" />
+                                                            <Setter Property="BorderBrush"
+                                                                    Value="#2E7894" />
+                                                            <Setter Property="FontWeight"
+                                                                    Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                     </Grid>
                                     <Button Content="停止当前拍摄"
                                             Command="{Binding CameraControl.StopComputerCommand}"
@@ -484,10 +550,22 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Background="#0E141C"
-                                    BorderBrush="#273340" BorderThickness="1"
+                            <Border BorderThickness="1"
                                     CornerRadius="7" Padding="9,8"
                                     Margin="0,8,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#0E141C" />
+                                        <Setter Property="BorderBrush" Value="#273340" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CameraControl.IsIndustrialTriggerActive}"
+                                                         Value="True">
+                                                <Setter Property="Background" Value="#10202A" />
+                                                <Setter Property="BorderBrush" Value="#2E7894" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <StackPanel>
                                     <TextBlock Text="工控机触发模式"
                                                Style="{StaticResource SectionTitle}" />
@@ -496,10 +574,10 @@
                                                FontSize="10" TextWrapping="Wrap"
                                                Margin="0,4,0,7" />
                                     <Border Background="#111920"
-                                            BorderBrush="#2E7894" BorderThickness="1"
+                                            BorderBrush="#273340" BorderThickness="1"
                                             CornerRadius="5" Padding="8,7">
                                         <TextBlock Text="{Binding CameraControl.ExternalActivationText}"
-                                                   Foreground="#75DDF7" FontSize="11"
+                                                   Foreground="#A8B3C1" FontSize="11"
                                                    FontWeight="SemiBold" />
                                     </Border>
                                     <Grid Margin="0,7,0,0">
@@ -510,25 +588,53 @@
                                         </Grid.ColumnDefinitions>
                                         <Button Content="开始等待触发"
                                                 Command="{Binding CameraControl.StartIndustrialCommand}"
-                                                Style="{StaticResource PrimaryButton}"
-                                                Padding="7,8" />
+                                                Padding="7,8">
+                                            <Button.Style>
+                                                <Style TargetType="Button"
+                                                       BasedOn="{StaticResource ToolButton}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CameraControl.IsIndustrialTriggerActive}"
+                                                                     Value="True">
+                                                            <Setter Property="Background"
+                                                                    Value="{StaticResource AccentDarkBrush}" />
+                                                            <Setter Property="BorderBrush"
+                                                                    Value="#2E7894" />
+                                                            <Setter Property="FontWeight"
+                                                                    Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                         <Button Grid.Column="2"
                                                 Content="停止接收"
                                                 Command="{Binding CameraControl.StopIndustrialCommand}"
                                                 Style="{StaticResource ToolButton}"
                                                 Padding="7,8" />
                                     </Grid>
-                                    <TextBlock Text="收到外部触发后：GLUE 内存帧 → 检测队列 → CameraImage 检测入口。当前实拍分割模型未接入时显示 UNKNOWN。"
+                                    <TextBlock Text="收到外部触发后：GLUE 内存帧 → 检测队列 → 当前胶条掩膜模型。相机内存帧当前执行无模板像素识别，不生成缺陷 OK/NG。"
                                                Style="{StaticResource Hint}"
                                                FontSize="10" TextWrapping="Wrap"
                                                Margin="0,7,0,0" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Background="#0E141C"
-                                    BorderBrush="#273340" BorderThickness="1"
+                            <Border BorderThickness="1"
                                     CornerRadius="7" Padding="9,8"
                                     Margin="0,8,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#0E141C" />
+                                        <Setter Property="BorderBrush" Value="#273340" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CameraControl.IsLineMonitorActive}"
+                                                         Value="True">
+                                                <Setter Property="Background" Value="#10202A" />
+                                                <Setter Property="BorderBrush" Value="#2E7894" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <StackPanel>
                                     <TextBlock Text="GPIO1 / GND 数字波形"
                                                Style="{StaticResource SectionTitle}" />
@@ -542,11 +648,11 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <Border Background="#111920"
-                                                BorderBrush="#2E7894"
+                                                BorderBrush="#273340"
                                                 BorderThickness="1"
                                                 CornerRadius="5" Padding="7,6">
                                             <TextBlock Text="选择：GPIO1（Line2 / pin 3）"
-                                                       Foreground="#75DDF7"
+                                                       Foreground="#A8B3C1"
                                                        FontSize="10"
                                                        FontWeight="SemiBold" />
                                         </Border>
@@ -574,8 +680,24 @@
                                         </Grid.ColumnDefinitions>
                                         <Button Content="打开波形监测"
                                                 Command="{Binding CameraControl.StartLineMonitorCommand}"
-                                                Style="{StaticResource PrimaryButton}"
-                                                Padding="7,8" />
+                                                Padding="7,8">
+                                            <Button.Style>
+                                                <Style TargetType="Button"
+                                                       BasedOn="{StaticResource ToolButton}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding CameraControl.IsLineMonitorActive}"
+                                                                     Value="True">
+                                                            <Setter Property="Background"
+                                                                    Value="{StaticResource AccentDarkBrush}" />
+                                                            <Setter Property="BorderBrush"
+                                                                    Value="#2E7894" />
+                                                            <Setter Property="FontWeight"
+                                                                    Value="SemiBold" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
                                         <Button Grid.Column="2"
                                                 Content="关闭波形监测"
                                                 Command="{Binding CameraControl.StopLineMonitorCommand}"
@@ -728,8 +850,8 @@
                         </Grid.RowDefinitions>
                         <DockPanel Margin="14,0,10,0" LastChildFill="False">
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="检测叠加图" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="处理后二值掩膜、理论卡尺与缺陷证据"
+                                <TextBlock Text="胶条识别叠加图" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="模型掩膜轮廓与输入定位区域，不加载模板"
                                            Style="{StaticResource Hint}"
                                            FontSize="11" Margin="0,1,0,0" />
                             </StackPanel>
@@ -799,7 +921,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 右下：总体胶路质量图 -->
+                <!-- 右下：胶条识别掩膜 -->
                 <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Card}">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -809,8 +931,8 @@
                         </Grid.RowDefinitions>
                         <DockPanel Margin="14,0,10,0" LastChildFill="False">
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="总体胶路图" Style="{StaticResource SectionTitle}" />
-                                <TextBlock Text="理论路线、当前拍摄段与缺陷位置"
+                                <TextBlock Text="胶条识别掩膜" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="模型输出掩膜 / 总体胶路定位结果"
                                            Style="{StaticResource Hint}"
                                            FontSize="11" Margin="0,1,0,0" />
                             </StackPanel>
@@ -838,10 +960,10 @@
                                             </Style.Triggers>
                                         </Style>
                                     </StackPanel.Style>
-                                    <TextBlock Text="等待总体胶路图数据源"
+                                    <TextBlock Text="等待胶条识别掩膜"
                                                Foreground="#A8B3C1" FontSize="14"
                                                HorizontalAlignment="Center" />
-                                    <TextBlock Text="本地控制帧会同时送入第三张总体胶路图"
+                                    <TextBlock Text="选择图片后显示当前模型二值掩膜"
                                                Style="{StaticResource Hint}"
                                                HorizontalAlignment="Center"
                                                Margin="0,5,0,0" />
@@ -1225,7 +1347,7 @@
             <Grid Margin="18,0">
                 <TextBlock Text="{Binding Status}"
                            Style="{StaticResource Hint}" VerticalAlignment="Center" />
-                <TextBlock Text="文件夹/相机输入  ·  自研后端检测  ·  三图统一展示"
+                <TextBlock Text="文件夹/相机输入  ·  胶条分割模型  ·  三图统一展示"
                            Style="{StaticResource Hint}"
                            HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
@@ -1313,11 +1435,108 @@
                             HorizontalAlignment="Center"
                             Margin="26,20,26,28">
                     <Border Style="{StaticResource Card}"
+                            Padding="18,16"
+                            Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="测试对象快速切换"
+                                           Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="{Binding BackendSettings.ActiveInputPresetText}"
+                                           Foreground="#75DDF7"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Margin="0,6,0,0" />
+                                <TextBlock Text="一键同时切换输入数据和对应模型：BF2 与训练样本只测试无模板像素识别；生成测试集 occasional 会同时选择 route-set-01 总体模板，并用模型输出掩膜执行总体胶路检测。合成结果不代表产线验收。"
+                                           Style="{StaticResource Hint}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,4,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        Margin="18,0,0,0">
+                                <Button Content="一键切换到 BF2"
+                                        Command="{Binding BackendSettings.SwitchToBf2Command}"
+                                        Padding="15,8"
+                                        Margin="0,0,8,0">
+                                    <Button.Style>
+                                        <Style TargetType="Button"
+                                               BasedOn="{StaticResource ToolButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BackendSettings.IsBf2PresetActive}"
+                                                             Value="True">
+                                                    <Setter Property="Background"
+                                                            Value="{StaticResource AccentDarkBrush}" />
+                                                    <Setter Property="BorderBrush"
+                                                            Value="#2E7894" />
+                                                    <Setter Property="Foreground"
+                                                            Value="#EAFBFF" />
+                                                    <Setter Property="FontWeight"
+                                                            Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="一键切换到自生成样本"
+                                        Command="{Binding BackendSettings.SwitchToSyntheticSamplesCommand}"
+                                        Padding="15,8"
+                                        Margin="0,0,8,0">
+                                    <Button.Style>
+                                        <Style TargetType="Button"
+                                               BasedOn="{StaticResource ToolButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BackendSettings.IsSyntheticPresetActive}"
+                                                             Value="True">
+                                                    <Setter Property="Background"
+                                                            Value="{StaticResource AccentDarkBrush}" />
+                                                    <Setter Property="BorderBrush"
+                                                            Value="#2E7894" />
+                                                    <Setter Property="Foreground"
+                                                            Value="#EAFBFF" />
+                                                    <Setter Property="FontWeight"
+                                                            Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="一键切换到生成测试集"
+                                        Command="{Binding BackendSettings.SwitchToGeneratedTestSetCommand}"
+                                        Padding="15,8">
+                                    <Button.Style>
+                                        <Style TargetType="Button"
+                                               BasedOn="{StaticResource ToolButton}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BackendSettings.IsGeneratedTestSetPresetActive}"
+                                                             Value="True">
+                                                    <Setter Property="Background"
+                                                            Value="{StaticResource AccentDarkBrush}" />
+                                                    <Setter Property="BorderBrush"
+                                                            Value="#2E7894" />
+                                                    <Setter Property="Foreground"
+                                                            Value="#EAFBFF" />
+                                                    <Setter Property="FontWeight"
+                                                            Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}"
                             Padding="18,16">
                         <StackPanel>
-                            <TextBlock Text="模型文件"
+                            <TextBlock Text="当前胶条像素分割模型"
                                        Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="默认使用 BF2-F491 V2 模型，也可修改为其他模型文件。未修改模型路径时，保存参数会继续保留默认或上次使用的路径。"
+                            <TextBlock Text="模型随上方预设切换。BF2 模型由 RPN 提供 RoI；自生成胶路模型和生成测试集按元数据使用整图滑窗。生成测试集还要求模板与 route_id 一致。Windows 前端不加载 RKNN。"
                                        Style="{StaticResource Hint}"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,10" />
@@ -1353,7 +1572,7 @@
                                     CornerRadius="6"
                                     Padding="10,8"
                                     Margin="0,9,0,0">
-                                <TextBlock Text="当前本地检测演示仍使用数据集真值掩膜执行边缘对量测。模型路径会保存并传给后端；真实分割推理适配器接入前，结果不会宣称已加载该模型。"
+                                <TextBlock Text="当前链路按模型元数据选择：BF2 为 RPN RoI → 掩膜 ONNX；route 模型为 512×512 整图滑窗 → 概率拼接 → 阈值二值化。无模板时只显示掩膜；生成测试集带模板时，同一模型掩膜继续进入理论卡尺、边缘对和缺陷判定。"
                                            Foreground="#F4C96B"
                                            FontSize="11"
                                            TextWrapping="Wrap" />

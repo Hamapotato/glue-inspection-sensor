@@ -1,7 +1,8 @@
-"""单张输入图像的自研总体胶路检测入口。
+"""用分割模型输出掩膜执行单张总体胶路检测。
 
-当前适配生成数据集的 ``frames`` 图像和同 ID 真值掩膜；相机或通用分割模型
-应在后续通过 ``GlueSegmenter`` 接口接入，不能用不存在的兼容结果替代。
+脚本加载配置中的 ONNX 胶条像素分割模型，把模型概率输出按阈值二值化，再把
+该掩膜送入理论卡尺和边缘对检测。生成数据集中的 ``masks/glue`` 标注真值不再
+参与检测；``labels`` 只提供理论胶路到当前画面的名义变换和路线位置元数据。
 """
 
 from __future__ import annotations
@@ -17,10 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-from algo.backend_settings import (  # noqa: E402
-    load_settings_file,
-    resolve_model_path,
-)
+from algo.backend_settings import load_settings_file  # noqa: E402
+from algo.bf2_mask import mask_segmenter_from_config  # noqa: E402
 from algo.config import load_config  # noqa: E402
 from algo.route_model import RouteTemplate  # noqa: E402
 from algo.route_pipeline import RouteInspector  # noqa: E402
@@ -28,7 +27,6 @@ from algo.route_visualize import (  # noqa: E402
     draw_route_inspection,
     draw_route_quality_map,
 )
-from algo.segmentation import MaskSegmenter  # noqa: E402
 
 
 DEFECT_TYPE_CODES = {
@@ -45,7 +43,7 @@ def _find_dataset_root(
     image_path: Path,
     explicit_root: str | None,
 ) -> Path:
-    """定位含 route.json、labels 和 masks/glue 的生成数据集根目录。"""
+    """定位含 route.json 和 labels 的生成数据集根目录。"""
 
     if explicit_root:
         root = Path(explicit_root).resolve()
@@ -56,12 +54,12 @@ def _find_dataset_root(
     for candidate in image_path.resolve().parents:
         if (
             (candidate / "route.json").is_file()
-            and (candidate / "masks" / "glue").is_dir()
+            and (candidate / "labels").is_dir()
         ):
             return candidate
     raise FileNotFoundError(
-        "未找到生成数据集根目录；当前后端需要 route.json、labels 和 "
-        "masks/glue 才能使用真值分割掩膜完成单帧检测"
+        "未找到生成数据集根目录；当前后端需要 route.json 和 labels。"
+        "像素掩膜由配置的 ONNX 分割模型实时生成，不读取标注掩膜"
     )
 
 
@@ -151,7 +149,6 @@ def main() -> int:
 
     dataset_root = _find_dataset_root(image_path, args.dataset)
     image_id = image_path.stem
-    mask_path = dataset_root / "masks" / "glue" / f"{image_id}.png"
     label_path = dataset_root / "labels" / f"{image_id}.json"
     route_path = dataset_root / "route.json"
     reference_path = (
@@ -159,14 +156,13 @@ def main() -> int:
         if args.template
         else dataset_root / "global" / "route_reference.png"
     )
-    for required in (mask_path, label_path, route_path, reference_path):
+    for required in (label_path, route_path, reference_path):
         if not required.is_file():
             raise FileNotFoundError(f"生成数据集缺少配套文件：{required}")
 
     image = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
-    mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
     reference = cv2.imread(str(reference_path), cv2.IMREAD_GRAYSCALE)
-    if image is None or mask is None or reference is None:
+    if image is None or reference is None:
         raise OSError(f"无法解码输入图像或配套文件：{image_id}")
 
     label = json.loads(label_path.read_text(encoding="utf-8"))
@@ -196,10 +192,11 @@ def main() -> int:
             f"route.route_id={route.route_id!r}"
         )
     _validate_template_extent(reference, route, reference_path)
+    segmenter = mask_segmenter_from_config(config)
     inspector = RouteInspector(
         route,
         config,
-        MaskSegmenter(mask, source="dataset_truth_mask"),
+        segmenter,
     )
     output = inspector.run(
         image,
@@ -229,16 +226,35 @@ def main() -> int:
     verdict_code = output.inspection.verdict_code
     verdict = _verdict_for_status(output.inspection.status)
     degradations = list(output.degradations)
-    raw_configured_model_path = config.get("segmentation.model_path")
-    configured_model_path = (
-        str(resolve_model_path(str(raw_configured_model_path)))
-        if raw_configured_model_path
-        else None
-    )
-    if configured_model_path:
-        degradations.append(
-            "已配置分割模型路径，但当前数据集真值掩膜后端未加载该模型"
+    model_path = str(
+        getattr(
+            segmenter,
+            "model_path",
+            config.get("segmentation.model_path", ""),
         )
+    )
+    segmentation_source = str(output.segmentation["source"])
+    model_threshold = float(
+        getattr(
+            segmenter,
+            "threshold",
+            output.segmentation["threshold"],
+        )
+    )
+    inference_mode = str(
+        getattr(segmenter, "inference_mode", "external")
+    )
+    diagnostics = (
+        "ONNX 掩膜模型已加载"
+        + f" · 推理模式={inference_mode}"
+        + f" · 模型阈值={model_threshold:.3f}"
+        + f" · 像素掩膜={segmentation_source}"
+    )
+    model_loading_status = (
+        "route_mask_onnx_loaded"
+        if inference_mode == "sliding_window"
+        else "mask_onnx_loaded"
+    )
     result_payload = {
         "image_id": image_id,
         "input_image": str(image_path),
@@ -248,14 +264,17 @@ def main() -> int:
         "template_route_id": template_route_id,
         "source": "synthetic",
         "acceptance_eligible": False,
-        "model_validation_status": "not_run",
-        "model_path": configured_model_path,
-        "model_loading_status": (
-            "dataset_truth_mask_used_model_not_loaded"
-            if configured_model_path
-            else "not_configured"
-        ),
-        "segmentation_source": output.segmentation["source"],
+        "model_validation_status": "synthetic_mask_model_inference",
+        "model_path": model_path,
+        "model_role": "glue_strip_pixel_segmenter",
+        "model_loading_status": model_loading_status,
+        "model_inference_mode": inference_mode,
+        "model_binary_threshold": model_threshold,
+        "diagnostics": diagnostics,
+        "segmentation_source": segmentation_source,
+        "segmentation_role": "precise_pixel_mask_required_for_route_inspection",
+        "mask_generation": "model_probability_threshold",
+        "route_placement_source": "labels.nominal_camera_transform",
         "verdict": verdict,
         "verdict_code": verdict_code,
         "message": output.inspection.message,
